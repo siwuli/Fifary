@@ -1,8 +1,10 @@
 package io.github.fifary.ui.editor
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.os.Build
+import android.webkit.JavascriptInterface
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -15,8 +17,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.fifary.data.Attach
 import org.json.JSONObject
 import java.io.File
+
+private class Bridge(private val context: Context) {
+    @JavascriptInterface
+    fun open(path: String) = Attach.open(context, path)
+}
 
 // 正文照参考 app 走 WebView 里的富文本（参考本体就是 WebView + 富文本编辑器），
 // Markdown 只作为存盘格式：进来 md→html，点完成 html→md
@@ -56,6 +64,8 @@ fun RichBody(
                     @Suppress("DEPRECATION")
                     settings.forceDark = WebSettings.FORCE_DARK_OFF
                 }
+                // 正文里的附件卡片点开：WebView 自己开不了文件，转给系统应用
+                addJavascriptInterface(Bridge(ctx), "Fifary")
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String?) {
                         page = view

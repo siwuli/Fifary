@@ -43,11 +43,18 @@
   ul, ol { margin: 6px 0; padding-left: 24px; }
   li { margin: 2px 0; }
   a { color: var(--accent); }
+  /* 表格原来一条线都没有，2x2 空格子看着就是「没插进去」：给格线、内边距和最小宽度 */
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  td, th { border: 1px solid var(--line); padding: 6px 8px; min-width: 3em; vertical-align: top; }
   .player { display: inline-flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; margin: 6px 0; padding: 8px 12px; background: var(--player-bg); border-radius: 14px; vertical-align: middle; -webkit-user-select: none; user-select: none; }
   .player .pp { flex: none; width: 32px; height: 32px; line-height: 32px; text-align: center; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; }
   .player .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--player-bar); overflow: hidden; }
   .player .fill { display: block; height: 100%; width: 0; background: var(--accent); }
   .player .t { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* 附件跟录音播放器长一样：一整行卡片，点一下交给系统应用打开 */
+  .file { display: inline-flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; margin: 6px 0; padding: 10px 12px; background: var(--player-bg); border-radius: 14px; vertical-align: middle; -webkit-user-select: none; user-select: none; }
+  .file .ic { flex: none; width: 32px; height: 32px; line-height: 32px; text-align: center; border-radius: 50%; background: var(--accent); color: #fff; font-size: 15px; }
+  .file .n { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   mark { background: var(--mark); }
   ul.todo { list-style: none; padding-left: 0; }
   /* 勾选框绝对定位、正文按普通行排：flex 里空的 .t 会塌成 0 宽，光标被画到行首（框左边）。
@@ -72,7 +79,9 @@ function inline(s) {
   s = s
     .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) { return '<img src="' + src + '" alt="' + alt + '">'; })
     .replace(/\[([^\]]+)\]\(([^)\s]+\.(?:m4a|mp3|aac|wav|ogg))\)/gi, function (m, t, src) { return playerHtml(src, t); })
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, t, href) { return '<a href="' + href + '">' + t + '</a>'; })
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, t, href) {
+      return isAttach(href) ? fileChip(href, t) : '<a href="' + href + '">' + t + '</a>';
+    })
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
     .replace(/~~([^~\n]+)~~/g, '<s>$1</s>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>')
@@ -191,6 +200,8 @@ function ser(node) {
     else if (tag === 'BR') s += '\n';
     else if (tag === 'SPAN' && n.className.indexOf('player') >= 0) {
       s += '[' + n.getAttribute('data-label') + '](' + n.getAttribute('data-src') + ')';
+    } else if (tag === 'SPAN' && n.className.indexOf('file') >= 0) {
+      s += '[' + n.getAttribute('data-label') + '](' + n.getAttribute('data-src') + ')';
     } else if (tag === 'SPAN' && n.getAttribute('style')) {
       s += '<span style="' + n.getAttribute('style') + '">' + ser(n) + '</span>';
     } else s += ser(n);
@@ -230,6 +241,9 @@ function playerHtml(src, label) {
 }
 
 document.addEventListener('click', function (e) {
+  var f = e.target.closest ? e.target.closest('.file') : null;
+  // 打开交给 App 那边（window.Fifary 只有 App 的 WebView 里才有，浏览器里点着没反应就是了）
+  if (f) { e.preventDefault(); if (window.Fifary) Fifary.open(f.getAttribute('data-src')); return; }
   var d = e.target.closest ? e.target.closest('.player') : null;
   if (!d) return;
   e.preventDefault();
@@ -1019,6 +1033,16 @@ function insertAfter(node) {
   blk.parentNode.insertBefore(p, blk.nextSibling);
 }
 
+// 附件在正文里是一张卡片；md 里还是一行 [名字](attachments/xxx)
+function escHtml(x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function fileChip(src, label) {
+  var q = function (x) { return String(x).replace(/"/g, '&quot;'); };
+  return '<span class="file" contenteditable="false" data-src="' + q(src) + '" data-label="' + q(label) + '">' +
+    '<span class="ic">📎</span><span class="n">' + label + '</span></span>';
+}
+// 没有协议头的相对路径就是库里的附件；.md 是笔记之间的链接，仍走普通链接
+function isAttach(p) { return !/^[a-z][a-z0-9+.\-]*:/i.test(p) && !/\.md$/i.test(p); }
+
 function insertImage(path) {
   var img = document.createElement('img');
   img.src = path;
@@ -1030,6 +1054,12 @@ function insertLink(path, label) {
     var box = document.createElement('div');
     box.innerHTML = playerHtml(path, label);
     insertAfter(box.firstChild);
+    return;
+  }
+  if (isAttach(path)) {
+    var host = document.createElement('div');
+    host.innerHTML = fileChip(path, escHtml(label));
+    insertAfter(host.firstChild);
     return;
   }
   var a = document.createElement('a');
