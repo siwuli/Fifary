@@ -19,7 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.fifary.data.Attach
 import org.json.JSONObject
-import java.io.File
+import android.net.Uri
+import io.github.fifary.data.Storage
 
 private class Bridge(private val context: Context) {
     @JavascriptInterface
@@ -38,7 +39,7 @@ fun RichBody(
 ) {
     val context = LocalContext.current
     val html = remember { context.assets.open("editor.html").bufferedReader().use { it.readText() } }
-    val base = remember { "file://" + File(context.filesDir, "vault").absolutePath + "/" }
+    val base = remember { Uri.fromFile(Storage.root(context)).toString().trimEnd('/') + "/" }
     val theme = if (dark) "dark" else "light"
     var page by remember { mutableStateOf<WebView?>(null) }
 

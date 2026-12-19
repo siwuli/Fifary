@@ -277,7 +277,7 @@ fun EditorScreen(
             file.delete()
             return
         }
-        val path = "${Attach.DIR}/${file.name}"
+        val path = "${Attach.dirName(context)}/${file.name}"
         fmt("insertLink(${JSONObject.quote(path)}, ${JSONObject.quote("录音 $seconds 秒")})")
     }
 
@@ -296,16 +296,28 @@ fun EditorScreen(
         val file = shot
         shot = null
         if (file == null) return@rememberLauncherForActivityResult
-        if (ok) fmt("insertImage(${JSONObject.quote("${Attach.DIR}/${file.name}")})") else file.delete()
+        try {
+            if (ok) {
+                val path = Attach.savePhoto(context, file)
+                fmt("insertImage(${JSONObject.quote(path)})")
+            }
+        } catch (_: Exception) {
+            Toast.makeText(context, S("无法保存照片，请检查存储空间"), Toast.LENGTH_SHORT).show()
+        } finally {
+            file.delete()
+        }
     }
 
     fun photograph() {
-        val file = Attach.newImage(context)
-        shot = file
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.file", file)
-        runCatching { photographLauncher.launch(uri) }.onFailure {
+        runCatching {
+            val file = Attach.newImage(context)
+            shot = file
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.file", file)
+            photographLauncher.launch(uri)
+        }.onFailure {
+            shot?.delete()
             shot = null
-            file.delete()
+            Toast.makeText(context, S("无法打开相机"), Toast.LENGTH_SHORT).show()
         }
     }
 

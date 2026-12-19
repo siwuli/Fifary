@@ -19,25 +19,37 @@ object Attach {
     private fun dir(context: Context): File =
         File(Storage.root(context), dirName(context)).apply { mkdirs() }
 
-    fun file(context: Context, relative: String): File = File(Storage.root(context), relative)
+    internal fun resolve(root: File, relative: String): File? {
+        val base = root.canonicalFile
+        val target = File(base, relative).canonicalFile
+        return target.takeIf { it.toPath().startsWith(base.toPath()) && it.isFile }
+    }
+
+    private fun shared(context: Context): File = File(context.cacheDir, "shared").apply { mkdirs() }
 
     fun copy(context: Context, uri: Uri): String? = runCatching {
-        val type = context.contentResolver.getType(uri)?.substringAfterLast('/') ?: "jpg"
-        val ext = if (type == "jpeg") "jpg" else type
+        val type = context.contentResolver.getType(uri)
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: "bin"
         val target = File(dir(context), "img_${System.currentTimeMillis()}.$ext")
         context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output -> input.copyTo(output) }
+            target.writeSafely(replace = false) { tmp -> tmp.outputStream().use { input.copyTo(it) } }
         } ?: return null
         "${dirName(context)}/${target.name}"
     }.getOrNull()
 
-    // 正文里的附件卡片点开：交给系统应用，FileProvider 已经覆盖整个 vault
+    // 自定义目录不属于 FileProvider 的静态映射，按需分享缓存副本。
     fun open(context: Context, relative: String) {
-        val file = file(context, relative)
-        if (!file.isFile) return
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.file", file)
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
         runCatching {
+            val file = resolve(Storage.root(context), relative) ?: return
+            val authority = "${context.packageName}.file"
+            val uri = try {
+                FileProvider.getUriForFile(context, authority, file)
+            } catch (_: IllegalArgumentException) {
+                val cached = File.createTempFile("attachment-", ".${file.extension}", shared(context))
+                file.inputStream().use { src -> cached.outputStream().use { src.copyTo(it) } }
+                FileProvider.getUriForFile(context, authority, cached, file.name)
+            }
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
             context.startActivity(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, mime)
@@ -48,7 +60,16 @@ object Attach {
 
     fun newAudio(context: Context): File = File(dir(context), "rec_${System.currentTimeMillis()}.m4a")
 
-    fun newImage(context: Context): File = File(dir(context), "img_${System.currentTimeMillis()}.jpg")
+    fun newImage(context: Context): File = File.createTempFile("img_", ".jpg", shared(context))
+
+    fun savePhoto(context: Context, photo: File): String {
+        check(photo.length() > 0)
+        val target = File(dir(context), photo.name)
+        target.writeSafely(replace = false) { tmp ->
+            photo.inputStream().use { src -> tmp.outputStream().use { src.copyTo(it) } }
+        }
+        return target.relativeTo(Storage.root(context)).invariantSeparatorsPath
+    }
 
     private const val ASSETS = "assets"
 }

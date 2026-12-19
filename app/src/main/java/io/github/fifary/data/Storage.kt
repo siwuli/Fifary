@@ -56,7 +56,7 @@ object Storage {
     fun notes(context: Context): Int = root(context).walkTopDown().count { it.isFile && it.extension == "md" }
 
     fun attachments(context: Context): Int =
-        File(root(context), Attach.DIR).listFiles()?.count { it.isFile } ?: 0
+        File(root(context), Attach.dirName(context)).listFiles()?.count { it.isFile } ?: 0
 
     fun bytes(context: Context): Long =
         root(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }

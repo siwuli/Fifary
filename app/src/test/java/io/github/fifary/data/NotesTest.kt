@@ -112,4 +112,13 @@ class NotesTest {
         assertThrows(IllegalStateException::class.java) { NotesStore.purge(setOf(path)) }
         assertEquals(before, NotesStore.byPath(path))
     }
+
+    @Test fun resolveAttachmentsRelativeToSelectedVault() {
+        val vault = tmp.newFolder("我的库")
+        val image = File(vault, "assets/img.jpg").apply { parentFile!!.mkdir(); writeText("image") }
+        assertEquals(image.canonicalFile, Attach.resolve(vault, "assets/img.jpg"))
+        assertNull(Attach.resolve(vault, "attachments/img.jpg"))
+        File(tmp.root, "other.jpg").writeText("other")
+        assertNull(Attach.resolve(vault, "../other.jpg"))
+    }
 }
