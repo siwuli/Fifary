@@ -21,7 +21,12 @@ object Vault {
     fun open(context: Context): List<Note>? = open(Storage.root(context))
 
     internal fun open(dir: File): List<Note>? {
+        val notes = readNotes(dir)
         root = dir
+        return notes
+    }
+
+    internal fun readNotes(dir: File): List<Note>? {
         if (!dir.exists()) {
             dir.mkdirs()
             return null
@@ -76,7 +81,7 @@ object Vault {
     }
 
     // 盘上真空着的目录：用户建了分组但还没写笔记。附件目录不是分组
-    fun emptyFolderNames(): List<String> = root?.listFiles()
+    fun emptyFolderNames(dir: File? = root): List<String> = dir?.listFiles()
         ?.filter {
             it.isDirectory && !it.name.startsWith(".") && it.name != Attach.DIR && it.name != "assets" &&
                 it.listFiles()?.isEmpty() == true

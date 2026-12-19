@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -68,20 +69,34 @@ object Dav {
     val configured: Boolean
         get() = SettingsStore.davUrl.isNotBlank() && SettingsStore.davUser.isNotBlank()
 
+    private class Endpoint(val base: String, val user: String, val authorization: String, val local: File)
+
     fun start(context: Context, mode: Mode) {
         if (running || !configured) return
         running = true
         message = null
         val app = context.applicationContext
+        // 一次同步始终使用启动时的配置，修改设置仅影响下一次。
+        val endpoint = Endpoint(base(), SettingsStore.davUser, basic(), Storage.root(app))
         scope.launch {
-            val outcome = runCatching { sync(app, mode) }
-            message = outcome.getOrElse { "同步失败：${it.message ?: "网络错误"}" }
-            running = false
-            if (outcome.isSuccess) NotesStore.reload(app)
+            try {
+                val outcome = runCatching {
+                    val summary = endpoint.sync(app, mode)
+                    val notes = checkNotNull(Vault.readNotes(endpoint.local)) { "本地笔记目录不可用" }
+                    val folders = Vault.emptyFolderNames(endpoint.local)
+                    withContext(Dispatchers.Main) {
+                        if (Storage.root(app) == endpoint.local) NotesStore.replaceFromDisk(notes, folders)
+                    }
+                    summary
+                }
+                message = outcome.getOrElse { "同步失败：${it.message ?: "网络错误"}" }
+            } finally {
+                running = false
+            }
         }
     }
 
-    // 进后台/回前台各同步一次，不占用前台时间
+    // 回到前台时在后台线程执行同步
     fun auto(context: Context) {
         if (SettingsStore.davAuto && configured) start(context, Mode.BOTH)
     }
@@ -125,11 +140,9 @@ object Dav {
         }
     }
 
-    private fun sync(context: Context, mode: Mode): String {
-        val base = base()
-        val local = Storage.root(context)
+    private fun Endpoint.sync(context: Context, mode: Mode): String {
         val tally = Tally()
-        val key = indexKey(base, SettingsStore.davUser, local)
+        val key = indexKey(base, user, local)
         loadMarks(context, key)
         val skipped = mutableSetOf<String>()
 
@@ -193,7 +206,7 @@ object Dav {
             }
         }
 
-        rebuildMarks(context, base, key, local, skipped)
+        rebuildMarks(context, key, skipped)
         return tally.summary()
     }
 
@@ -213,7 +226,7 @@ object Dav {
         }
     }
 
-    private fun rebuildMarks(context: Context, base: String, key: String, local: File, skipped: Set<String>) {
+    private fun Endpoint.rebuildMarks(context: Context, key: String, skipped: Set<String>) {
         val remote = list(base, 0)
         val fresh = HashMap<String, Mark>()
         local.walkTopDown().onFail { _, error -> throw error }
@@ -282,14 +295,14 @@ object Dav {
         return "Basic " + android.util.Base64.encodeToString(raw.toByteArray(), android.util.Base64.NO_WRAP)
     }
 
-    private fun mkcol(url: String) {
+    private fun Endpoint.mkcol(url: String) {
         runCatching { call(url, "MKCOL", null).close() }
     }
 
-    private fun call(url: String, method: String, body: RequestBody?, depth: Int? = null): Response {
+    private fun Endpoint.call(url: String, method: String, body: RequestBody?, depth: Int? = null): Response {
         val request = Request.Builder()
             .url(url)
-            .header("Authorization", basic())
+            .header("Authorization", authorization)
             .header("User-Agent", "Fifary")
             .apply { if (depth != null) header("Depth", depth.toString()) }
             .method(method, body)
@@ -298,11 +311,11 @@ object Dav {
     }
 
     // 列表不完整时不能把缺少的条目当作删除。先完整读取一层，再递归子目录。
-    private fun list(dirUrl: String, depth: Int): Map<String, Item> {
+    private fun Endpoint.list(dirUrl: String, depth: Int): Map<String, Item> {
         check(depth <= 64) { "同步目录层级过深" }
         val entries = call(dirUrl, "PROPFIND", XmlBody.toRequestBody(Xml), 1).use { response ->
             check(response.code == 207) { "列目录失败 HTTP ${response.code}" }
-            parseDavListing(base(), dirUrl, response.body?.string().orEmpty())
+            parseDavListing(base, dirUrl, response.body?.string().orEmpty())
         }
         val result = LinkedHashMap<String, Item>()
         for (entry in entries) {
@@ -315,7 +328,7 @@ object Dav {
         return result
     }
 
-    private fun put(url: String, file: File) {
+    private fun Endpoint.put(url: String, file: File) {
         call(url, "PUT", file.asRequestBody(Octet)).use { response ->
             if (!response.isSuccessful) error("上传失败 HTTP ${response.code}")
         }
@@ -324,7 +337,7 @@ object Dav {
     }
 
     // 下完把 mtime 对齐成远端那份的修改时间：给成「现在」的话，所有笔记一同步就全变成刚刚
-    private fun get(url: String, file: File, stamp: Long) {
+    private fun Endpoint.get(url: String, file: File, stamp: Long) {
         call(url, "GET", null).use { response ->
             if (!response.isSuccessful) error("下载失败 HTTP ${response.code}")
             val body = response.body ?: error("下载失败：没有内容")
@@ -335,7 +348,7 @@ object Dav {
         }
     }
 
-    private fun remove(url: String) {
+    private fun Endpoint.remove(url: String) {
         call(url, "DELETE", null).use { response ->
             // 404 = 已经没了，目的达到
             if (!response.isSuccessful && response.code != 404) error("删除失败 HTTP ${response.code}")

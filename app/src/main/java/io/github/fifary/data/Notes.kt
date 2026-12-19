@@ -67,21 +67,23 @@ object NotesStore {
 
     fun load(context: Context) {
         if (loaded) return
-        loaded = true
-        val disk = Vault.open(context)
-        // null = 第一次装；空目录说明用户真把笔记删光了，不能再灌示例
-        if (disk == null) seed.forEach(Vault::save)
-        all.addAll(disk ?: seed)
-        emptyFolders.addAll(Vault.emptyFolderNames())
-        purgeExpiredTrash()
+        reload(context)
     }
 
-    // 换过存储位置、导入过备份、同步完都得重读一遍盘
+    // 完整读入后再替换当前列表，避免读盘失败导致整个列表变空。
     fun reload(context: Context) {
-        loaded = false
+        val disk = Vault.open(context)
+        if (disk == null) seed.forEach(Vault::save)
+        replaceFromDisk(disk ?: seed, Vault.emptyFolderNames())
+    }
+
+    internal fun replaceFromDisk(notes: List<Note>, folders: List<String>) {
         all.clear()
+        all.addAll(notes)
         emptyFolders.clear()
-        load(context)
+        emptyFolders.addAll(folders)
+        loaded = true
+        purgeExpiredTrash()
     }
 
     fun byPath(path: String): Note? = all.firstOrNull { it.path == path }

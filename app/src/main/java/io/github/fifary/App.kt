@@ -71,7 +71,7 @@ fun FifaryApp() {
                     // 回来时私密区域已经锁着了：先把密码要回来，不然这次的改动存不进去
                     Lifecycle.Event.ON_START -> {
                         // 回到前台先对一遍远端，再去开门（要密码的页面这时候可能已经锁了）
-                        Dav.auto(context)
+                        if (navigator.stack.last() !is Screen.Editor) Dav.auto(context)
                         if (!PrivateVault.unlocked && privateArea(navigator.stack.last())) gate.run { }
                     }
                     else -> Unit
