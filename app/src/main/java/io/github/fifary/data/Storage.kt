@@ -7,7 +7,9 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import java.util.zip.ZipOutputStream
 
 // vault 就是一个普通目录：换位置 = 把整棵树拷过去再改一个路径，不是数据库迁移
@@ -101,30 +103,49 @@ object Storage {
         return count
     }
 
-    // 导入：同名覆盖，没删的旧文件留着。空目录补回来
-    fun import(context: Context, input: InputStream): Int {
-        val root = root(context)
-        var count = 0
-        ZipInputStream(input.buffered()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val name = entry.name
-                // 只挡跳出去的路径
-                if (name.startsWith("/") || name.split('/').any { it == ".." }) {
-                    zip.closeEntry()
-                    continue
+    // 检查整个归档后才覆盖同名笔记。临时文件放在私有缓存，避免同步到远端。
+    fun import(context: Context, input: InputStream): Int = importInto(root(context), context.cacheDir, input)
+
+    internal fun importInto(root: File, cache: File, input: InputStream): Int {
+        val zipFile = File.createTempFile("fifary-", ".zip", cache)
+        val pending = linkedMapOf<File, File?>()
+        val base = root.canonicalFile
+        try {
+            zipFile.outputStream().use { input.copyTo(it) }
+            ZipFile(zipFile).use { zip ->
+                for (entry in zip.entries()) {
+                    val name = entry.name.trimEnd('/')
+                    require(name.isNotEmpty() && !name.startsWith("/") && '\\' !in name &&
+                        name.split('/').none { it == ".." || it == "." || it.isEmpty() })
+                    val target = File(base, name).canonicalFile
+                    require(target != base && target.toPath().startsWith(base.toPath()) && target !in pending)
+                    require(!target.exists() || entry.isDirectory == target.isDirectory)
+                    if (entry.isDirectory) {
+                        pending[target] = null
+                    } else {
+                        val tmp = File.createTempFile("fifary-", ".tmp", cache)
+                        pending[target] = tmp
+                        val crc = CRC32()
+                        CheckedInputStream(zip.getInputStream(entry), crc).use { src ->
+                            tmp.outputStream().use { src.copyTo(it) }
+                        }
+                        check(tmp.length() == entry.size && crc.value == entry.crc) { "备份文件不完整" }
+                    }
                 }
-                val target = File(root, name)
-                if (entry.isDirectory) {
-                    target.mkdirs()
-                } else {
-                    target.parentFile?.mkdirs()
-                    target.outputStream().use { zip.copyTo(it) }
-                    count++
-                }
-                zip.closeEntry()
             }
+            for ((target, staged) in pending) {
+                if (staged == null) {
+                    check(target.isDirectory || target.mkdirs())
+                } else {
+                    target.writeSafely { tmp ->
+                        staged.inputStream().use { src -> tmp.outputStream().use { src.copyTo(it) } }
+                    }
+                }
+            }
+            return pending.values.count { it != null }
+        } finally {
+            pending.values.forEach { it?.delete() }
+            zipFile.delete()
         }
-        return count
     }
 }
