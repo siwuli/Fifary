@@ -95,7 +95,10 @@ fun FifaryApp() {
                         sortMode = sortMode,
                         // 切分组替换根页面，不堆栈：返回键始终是"退出"
                         onSelectCategory = { path -> navigator.toRoot(Screen.Notes(path)) },
-                        onOpenNote = { note -> navigator.open(Screen.Editor(note.path)) },
+                        onOpenNote = { note ->
+                            val area = if (note.secret) NotesStore.PRIVATE else note.folder
+                            navigator.open(Screen.Editor(note.path, area))
+                        },
                         onCreate = { navigator.open(Screen.Editor("", folder), fromBubble = true) },
                         onMove = { paths, target -> NotesStore.move(paths, target) },
                         onDelete = { paths -> NotesStore.delete(paths) },
@@ -126,20 +129,18 @@ fun FifaryApp() {
                 }
 
                 is Screen.Editor -> {
-                    val note = NotesStore.byPath(screen.path)
-                        ?.let { n -> if (n.secret) n.copy(body = PrivateVault.plain(n)) else n }
-                    // 新笔记第一次落盘后就有了自己的路径，之后（包括切后台自动存的）都得用新路径，
-                    // 不然会再存出一条「xxx 2」的重复笔记
                     var path by remember(screen.path) { mutableStateOf(screen.path) }
-                    val context = LocalContext.current
-                    val stash: (String, String) -> Unit = { title, body ->
-                        // 密码已经清掉（切过后台）时不能存私密内容：存了就是把明文写进密文文件，
-                        // 或者在私密里新建出一篇不加密、列表里还看不见的笔记
-                        val secret = note?.secret == true || (note == null && screen.folder == NotesStore.PRIVATE)
-                        if (secret && !PrivateVault.unlocked) {
-                            Toast.makeText(context, S("私密笔记已锁定，这次改动没保存"), Toast.LENGTH_SHORT).show()
-                        } else {
+                    val note = NotesStore.byPath(path)
+                        ?.let { n -> if (n.secret) n.copy(body = PrivateVault.plain(n)) else n }
+                    val stash: (String, String) -> Boolean = { title, body ->
+                        try {
                             path = NotesStore.save(path, screen.folder, title, body)
+                            true
+                        } catch (error: Exception) {
+                            val locked = (note?.secret == true || screen.folder == NotesStore.PRIVATE) && !PrivateVault.unlocked
+                            val message = if (locked) "私密笔记已锁定，这次改动没保存" else "保存失败，请检查笔记和存储空间后重试"
+                            Toast.makeText(context, S(message), Toast.LENGTH_SHORT).show()
+                            false
                         }
                     }
                     // 换笔记时必须重开编辑页：页面槽位会被复用，WebView 里还是上一条的正文，
@@ -149,10 +150,9 @@ fun FifaryApp() {
                             note = note,
                             folder = note?.folder ?: screen.folder,
                             onDiscard = { navigator.back() },
-                            onStash = stash,
+                            onStash = { title, body -> stash(title, body) },
                             onSave = { title, body ->
-                                stash(title, body)
-                                navigator.back()
+                                if (stash(title, body)) navigator.back()
                             },
                         )
                     }

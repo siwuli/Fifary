@@ -11,6 +11,7 @@ object Lang {
 
     val dict = mapOf(
         // 通用
+        "保存失败，请检查笔记和存储空间后重试" to "Could not save. Check the note and available storage, then try again.",
         "取消" to "Cancel",
         "保存" to "Save",
         "下一步" to "Next",

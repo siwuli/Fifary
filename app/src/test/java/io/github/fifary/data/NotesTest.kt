@@ -30,4 +30,19 @@ class NotesTest {
         assertEquals("外部 2.md", NotesStore.save("", "", "外部", "手机"))
         assertEquals("来自电脑", other.readText())
     }
+
+    @Test fun neverWritePrivateDraftAsPlainTextWhenLocked() {
+        assertThrows(IllegalStateException::class.java) {
+            NotesStore.save("", NotesStore.PRIVATE, "草稿", "只应加密写入")
+        }
+        assertTrue(NotesStore.all.isEmpty())
+        assertTrue(tmp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun staleEditorCannotRecreateMissingNote() {
+        assertThrows(IllegalStateException::class.java) {
+            NotesStore.save("旧路径.md", "", "新标题", "正文")
+        }
+        assertTrue(tmp.root.listFiles()!!.isEmpty())
+    }
 }

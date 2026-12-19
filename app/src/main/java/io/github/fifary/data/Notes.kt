@@ -108,14 +108,16 @@ object NotesStore {
         val name = fileName(title).ifEmpty { if (old.isNotBlank() && isUntitled(old)) old else UNTITLED }
         val key = PrivateVault.key
         val existing = byPath(path)
+        check(path.isEmpty() || existing != null) { "笔记已被移动或删除" }
+        check((folder != PRIVATE && existing?.secret != true) || key != null) { "私密笔记已锁定" }
 
         if (existing == null) {
-            val secret = folder == PRIVATE && key != null
+            val secret = folder == PRIVATE
             val target = if (folder == DEFAULT || folder == PRIVATE || folder == TRASH) "" else folder
             val fresh = uniquePath(target, name, null)
             val note = Note(
                 path = fresh,
-                body = if (secret && key != null) Secret.encrypt(key, body) else body,
+                body = if (secret) Secret.encrypt(checkNotNull(key), body) else body,
                 createdAt = time,
                 updatedAt = time,
                 secret = secret,
@@ -125,30 +127,25 @@ object NotesStore {
             return fresh
         }
 
-        // 私密笔记这会儿可能是锁着的（切过后台、密钥已经清了）：宁可这次改动不写进文件，
-        // 也不能把明文塞进一个标了 secret 的文件——那篇笔记就再也解不开了
-        val stored = when {
-            !existing.secret -> body
-            key == null -> existing.body
-            else -> Secret.encrypt(key, body)
-        }
+        // 已有私密笔记必须能读出原文，不能把解密失败时的空预览写回去。
+        val previousBody = if (existing.secret) {
+            checkNotNull(Secret.decrypt(checkNotNull(key), existing.body)) { "私密笔记无法读取" }
+        } else existing.body
         val fresh = uniquePath(existing.folder, name, existing.path)
         // 只是打开看了一眼、什么都没改：不写盘也不动最后修改时间，
         // 不然列表上的时间一进出笔记就变成「刚刚」。
         // 结尾的换行不算改（读回来带不带它取决于文件怎么写的）；
         // 私密笔记每次都重新加密、密文必然不同，只能拿明文比
-        val untouched = when {
-            !existing.secret -> stored.trimEnd('\n') == existing.body.trimEnd('\n')
-            key == null -> true
-            else -> Secret.decrypt(key, existing.body)?.trimEnd('\n') == body.trimEnd('\n')
-        }
+        val untouched = previousBody.trimEnd('\n') == body.trimEnd('\n')
         if (fresh == existing.path && untouched) return fresh
+        val stored = if (existing.secret) Secret.encrypt(checkNotNull(key), body) else body
         if (fresh != existing.path) Vault.move(existing.path, fresh)
         val at = all.indexOfFirst { it.path == existing.path }
         if (at >= 0) {
             all[at] = existing.copy(path = fresh, body = stored, updatedAt = time)
             Vault.save(all[at])
         }
+        PrivateVault.forget(existing.path)
         PrivateVault.forget(fresh)
         return fresh
     }
