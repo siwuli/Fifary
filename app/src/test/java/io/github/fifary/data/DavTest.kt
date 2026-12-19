@@ -28,4 +28,30 @@ class DavTest {
         assertEquals(listOf(file), tmp.root.listFiles()!!.toList())
         assertEquals(body, file.readText())
     }
+
+    private val root = "https://example.org/files/Fifary/"
+    private fun entry(name: String, folder: Boolean = false) = """
+        <d:response><d:href>$name</d:href><d:propstat><d:prop>
+        <d:resourcetype>${if (folder) "<d:collection/>" else ""}</d:resourcetype>
+        <d:getcontentlength>42</d:getcontentlength></d:prop>
+        <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+    """
+
+    private fun listing(body: String) = """<d:multistatus xmlns:d="DAV:">$body</d:multistatus>"""
+
+    @Test fun parseNestedPathsAndXmlEntities() {
+        val dir = root + "work/"
+        val xml = listing(entry(dir, true) + entry("a+b%20%26%20c.md") + entry("A&amp;B"))
+        val entries = parseDavListing(root, dir, xml)
+        assertEquals(listOf("work/a+b & c.md", "work/A&B"), entries.map { it.relative })
+        assertEquals(42L, entries.first().size)
+    }
+
+    @Test fun refuseIncompleteListingsBeforePropagatingDeletions() {
+        for (body in listOf("", entry("a.md"), entry(root, true) + "<d:response/>",
+            entry(root, true) + entry("https://other.invalid/files/Fifary/a.md"))) {
+            assertThrows(IllegalStateException::class.java) { parseDavListing(root, root, listing(body)) }
+        }
+        assertTrue(parseDavListing(root, root, listing(entry(root, true))).isEmpty())
+    }
 }

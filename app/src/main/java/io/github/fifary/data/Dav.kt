@@ -18,7 +18,6 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -108,12 +107,17 @@ object Dav {
 
         mkcol(base)
         val remote = list(base, 0)
-        val files = local.walkTopDown()
+        check(local.isDirectory && local.canRead()) { "本地笔记目录不可用" }
+        val files = local.walkTopDown().onFail { _, error -> throw error }
             .filter { it.isFile && it.extension != "tmp" }
             .associateBy { it.relativeTo(local).invariantSeparatorsPath }
 
         // 远端缺的目录先建出来，不然 PUT 到不存在的目录会 409
         files.keys.mapNotNull { it.substringBeforeLast('/', "").ifEmpty { null } }
+            .flatMap { path ->
+                val parts = path.split('/')
+                parts.indices.map { i -> parts.take(i + 1).joinToString("/") }
+            }
             .distinct()
             .forEach { mkcol(base + encodePath(it) + "/") }
 
@@ -288,47 +292,22 @@ object Dav {
         return client.newCall(request).execute()
     }
 
-    // 递归列目录：分组是平铺的，attachments 只有一层，深度给 4 足够
+    // 列表不完整时不能把缺少的条目当作删除。先完整读取一层，再递归子目录。
     private fun list(dirUrl: String, depth: Int): Map<String, Item> {
-        if (depth > 4) return emptyMap()
+        check(depth <= 64) { "同步目录层级过深" }
+        val entries = call(dirUrl, "PROPFIND", XmlBody.toRequestBody(Xml), 1).use { response ->
+            check(response.code == 207) { "列目录失败 HTTP ${response.code}" }
+            parseDavListing(base(), dirUrl, response.body?.string().orEmpty())
+        }
         val result = LinkedHashMap<String, Item>()
-        call(dirUrl, "PROPFIND", XmlBody.toRequestBody(Xml), 1).use { response ->
-            if (!response.isSuccessful) error("列目录失败 HTTP ${response.code}")
-            val xml = response.body?.string().orEmpty()
-            for (block in blocks(xml)) {
-                val href = tag(block, "href") ?: continue
-                val url = absolute(href)
-                val dir = isDir(block)
-                if (dir) {
-                    // 自己这条会被列出来，跳过；子目录继续往里看
-                    if (url.trimEnd('/') != dirUrl.trimEnd('/')) {
-                        result.putAll(list(url, depth + 1))
-                    }
-                } else {
-                    val rel = rel(url) ?: continue
-                    if (rel.isEmpty()) continue
-                    val size = tag(block, "getcontentlength")?.toLongOrNull() ?: 0L
-                    result[rel] = Item(url, time(tag(block, "getlastmodified")), size)
-                }
+        for (entry in entries) {
+            if (entry.directory) {
+                result.putAll(list(entry.url.trimEnd('/') + "/", depth + 1))
+            } else {
+                result[entry.relative] = Item(entry.url, time(entry.modified), entry.size)
             }
         }
         return result
-    }
-
-    private fun absolute(href: String): String {
-        if (!href.startsWith("http")) {
-            val u = URL(base())
-            return "${u.protocol}://${u.authority}${if (href.startsWith("/")) "" else "/"}$href"
-        }
-        return href
-    }
-
-    // href 换算成相对 vault 根的路径（= 远端 base 之后的路径）
-    private fun rel(url: String): String? {
-        val path = runCatching { URL(url).path }.getOrNull() ?: return null
-        val basePath = runCatching { URL(base()).path }.getOrDefault("/")
-        if (!path.startsWith(basePath)) return null
-        return java.net.URLDecoder.decode(path.removePrefix(basePath), "UTF-8").trimEnd('/')
     }
 
     private fun put(url: String, file: File) {
@@ -362,19 +341,6 @@ object Dav {
         URLEncoder.encode(it, "UTF-8").replace("+", "%20")
     }
 
-    private fun tag(block: String, name: String): String? = Regex(
-        "<(?:[\\w-]+:)?$name[^>]*>(.*?)</(?:[\\w-]+:)?$name>",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
-    ).find(block)?.groupValues?.get(1)?.trim()
-
-    private fun blocks(xml: String): List<String> = Regex(
-        "<(?:[\\w-]+:)?response[^>]*>(.*?)</(?:[\\w-]+:)?response>",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
-    ).findAll(xml).map { it.groupValues[1] }.toList()
-
-    private fun isDir(block: String): Boolean =
-        Regex("<(?:[\\w-]+:)?collection", RegexOption.IGNORE_CASE).containsMatchIn(block)
-
     private fun time(text: String?): Long {
         if (text.isNullOrBlank()) return 0L
         val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
@@ -389,6 +355,7 @@ object Dav {
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
