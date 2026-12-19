@@ -89,7 +89,7 @@ object Vault {
         append(note.body)
     }
 
-    private fun parse(path: String, text: String, modified: Long): Note {
+    internal fun parse(path: String, text: String, modified: Long): Note {
         val head = frontMatter(text)
         val values = head?.first.orEmpty()
             .associate { it.substringBefore(':').trim() to it.substringAfter(':').trim() }
@@ -107,12 +107,25 @@ object Vault {
     // 只认我们写的那几个键：出现别的行就整篇当正文，
     // 免得把笔记开头自己写的 --- 分割线当成文件头吃掉
     private fun frontMatter(text: String): Pair<List<String>, Int>? {
-        if (!text.startsWith("$FENCE\n")) return null
-        val close = text.indexOf("\n$FENCE\n", FENCE.length)
-        if (close < 0) return null
-        val lines = text.substring(FENCE.length + 1, close).lines()
-        if (lines.any { it.isNotEmpty() && it.substringBefore(':').trim() !in KEYS }) return null
-        return lines to close + FENCE.length + 2
+        val start = when {
+            text.startsWith("$FENCE\n") -> FENCE.length + 1
+            text.startsWith("$FENCE\r\n") -> FENCE.length + 2
+            else -> return null
+        }
+        val lines = mutableListOf<String>()
+        var pos = start
+        while (pos < text.length) {
+            val end = text.indexOf('\n', pos)
+            if (end < 0) return null
+            val line = text.substring(pos, end).removeSuffix("\r")
+            if (line == FENCE) return if (lines.isEmpty()) null else lines to end + 1
+            if (line.isNotBlank()) {
+                if (':' !in line || line.substringBefore(':').trim() !in KEYS) return null
+                lines.add(line)
+            }
+            pos = end + 1
+        }
+        return null
     }
 
     // 自检：写进去的必须原样读回来。正文自带 --- 和别的 App 的 md 是最容易踩的两处
