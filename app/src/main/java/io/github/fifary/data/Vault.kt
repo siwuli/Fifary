@@ -18,8 +18,9 @@ object Vault {
     private var root: File? = null
 
     // null = vault 目录本来不存在，也就是第一次装
-    fun open(context: Context): List<Note>? {
-        val dir = Storage.root(context)
+    fun open(context: Context): List<Note>? = open(Storage.root(context))
+
+    internal fun open(dir: File): List<Note>? {
         root = dir
         if (!dir.exists()) {
             dir.mkdirs()
@@ -30,6 +31,8 @@ object Vault {
             .map { parse(it.relativeTo(dir).invariantSeparatorsPath, it.readText(), it.lastModified()) }
             .toList()
     }
+
+    internal fun exists(path: String): Boolean = fileFor(path)?.exists() == true
 
     fun save(note: Note) {
         val file = fileFor(note.path) ?: return

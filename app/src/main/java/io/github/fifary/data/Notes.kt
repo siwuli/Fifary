@@ -105,13 +105,13 @@ object NotesStore {
         val old = path.substringAfterLast('/').removeSuffix(".md")
         // 标题空着：本来就是无标题的保持不变（否则每存一次都改名），有标题的清成无标题
         // 名字只用来落盘：第一行可能是一整句，截断到 40 字，不然文件名超长会写失败
-        val name = fileName(title).ifEmpty { if (isUntitled(old)) old else UNTITLED }
+        val name = fileName(title).ifEmpty { if (old.isNotBlank() && isUntitled(old)) old else UNTITLED }
         val key = PrivateVault.key
         val existing = byPath(path)
 
         if (existing == null) {
             val secret = folder == PRIVATE && key != null
-            val target = if (folder.isEmpty() || folder == PRIVATE || folder == TRASH) "" else folder
+            val target = if (folder == DEFAULT || folder == PRIVATE || folder == TRASH) "" else folder
             val fresh = uniquePath(target, name, null)
             val note = Note(
                 path = fresh,
@@ -157,7 +157,7 @@ object NotesStore {
         val prefix = if (folder.isEmpty()) "" else "$folder/"
         var path = "$prefix$name.md"
         var index = 2
-        while (all.any { it.path == path && it.path != self }) {
+        while (path != self && (all.any { it.path == path } || Vault.exists(path))) {
             path = "$prefix$name $index.md"
             index++
         }
