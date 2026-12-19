@@ -155,7 +155,7 @@ fun appVersion(): String {
     return remember {
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "${info.versionName} (${info.longVersionCode})"
+            "${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})"
         }.getOrDefault("")
     }
 }
