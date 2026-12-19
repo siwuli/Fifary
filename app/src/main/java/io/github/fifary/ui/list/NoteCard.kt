@@ -39,14 +39,16 @@ import io.github.fifary.ui.theme.Size
 import io.github.fifary.ui.theme.Space
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import io.github.fifary.ui.Lang
 import io.github.fifary.ui.S
 
 private const val STAGGER_LIMIT = 12
-private val HmFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+private val hourMinute = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 // 日期格式跟着语言走：英文用 "Oct 28, 2026"，中文用参考 App 那套
 private fun dayFormat(): SimpleDateFormat = SimpleDateFormat(
     if (Lang.en) "MMM d, yyyy" else "yyyy年M月d日 EEEE",
@@ -64,23 +66,17 @@ internal var clockNow by mutableStateOf(System.currentTimeMillis())
 
 // 时间说法：%d 分钟前 / 今天 %s / 昨天 %s / yyyy年M月d日 EEEE；
 // 1 分钟内「刚刚」，1 小时内「N 分钟前」，今天/昨天带时间，再老给年月日 + 星期
-internal fun timeLabel(at: Long): String {
-    val now = clockNow
+internal fun timeLabel(at: Long, now: Long = clockNow, zone: ZoneId = ZoneId.systemDefault()): String {
     val diff = now - at
-    return when {
-        diff < MINUTE -> S("刚刚")
-        diff < 60 * MINUTE -> "${diff / MINUTE} " + S("分钟前")
-        sameDay(now, at) -> S("今天") + " " + HmFormat.format(Date(at))
-        sameDay(now - 24 * 60 * MINUTE, at) -> S("昨天") + " " + HmFormat.format(Date(at))
-        else -> dayFormat().format(Date(at))
+    if (diff < MINUTE) return S("刚刚")
+    if (diff < 60 * MINUTE) return "${diff / MINUTE} " + S("分钟前")
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val local = Instant.ofEpochMilli(at).atZone(zone)
+    return when (local.toLocalDate()) {
+        today -> S("今天") + " " + hourMinute.format(local)
+        today.minusDays(1) -> S("昨天") + " " + hourMinute.format(local)
+        else -> dayFormat().apply { timeZone = java.util.TimeZone.getTimeZone(zone.id) }.format(Date(at))
     }
-}
-
-private fun sameDay(a: Long, b: Long): Boolean {
-    val ca = Calendar.getInstance().apply { timeInMillis = a }
-    val cb = Calendar.getInstance().apply { timeInMillis = b }
-    return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
-        ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
 }
 
 @Composable
