@@ -2,6 +2,8 @@ package io.github.fifary.ui.editor
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.webkit.WebResourceRequest
 import android.graphics.Color
 import android.os.Build
 import android.webkit.JavascriptInterface
@@ -55,8 +57,6 @@ fun RichBody(
                 setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.allowFileAccess = true
-                settings.allowFileAccessFromFileURLs = true
-                settings.allowUniversalAccessFromFileURLs = true
                 settings.loadWithOverviewMode = false
                 settings.useWideViewPort = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -68,7 +68,17 @@ fun RichBody(
                 // 正文里的附件卡片点开：WebView 自己开不了文件，转给系统应用
                 addJavascriptInterface(Bridge(ctx), "Fifary")
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                        // 链接不能替换承载未保存草稿的编辑器。
+                        if (request.isForMainFrame && request.hasGesture() &&
+                            request.url.scheme in setOf("http", "https", "mailto")) {
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                        }
+                        return true
+                    }
+
                     override fun onPageFinished(view: WebView, url: String?) {
+                        if (page === view) return
                         page = view
                         view.evaluateJavascript("document.documentElement.dataset.theme='$theme'", null)
                         view.evaluateJavascript("setMd(${JSONObject.quote(markdown)})", null)

@@ -70,10 +70,13 @@
 function inline(s) {
   var keep = [];
   s = s.replace(/<(\/?)(u|mark|sub|sup|span)(\s[^>]*)?>/gi, function (m) {
-    keep.push(m);
+    // 只保留编辑器能往返写入的行内样式。
+    var tag = m.match(/^<(\/?)(u|mark|sub|sup|span)\b/i);
+    var style = m.match(/\sstyle="([^"]*)"/i);
+    keep.push('<' + tag[1] + tag[2] + (!tag[1] && style ? ' style="' + escHtml(style[1]) + '"' : '') + '>');
     return '\u0001' + (keep.length - 1) + '\u0001';
   });
-  s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  s = escHtml(s).replace(/"/g, '&quot;');
   // HTML 只画一个空格，连打几个要换成 &nbsp;；存盘时 clean() 会换回空格，md 里还是普通空格
   s = s.replace(/ {2,}/g, function (m) { return m.replace(/ /g, '&nbsp;'); });
   s = s
