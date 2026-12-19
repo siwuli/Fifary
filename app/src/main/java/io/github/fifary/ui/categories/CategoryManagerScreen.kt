@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fifary.data.FolderEntry
+import io.github.fifary.data.NotesStore
 import io.github.fifary.ui.components.BarAction
 import io.github.fifary.ui.components.BouncingBox
 import io.github.fifary.ui.components.CircleButton
@@ -390,7 +391,7 @@ fun CategoryManagerScreen(
                     BarAction(
                         label = S("编辑"),
                         icon = Icons.Filled.Edit,
-                        enabled = selected.size == 1,
+                        enabled = selected.size == 1 && NotesStore.DEFAULT !in selected,
                         onClick = { renaming = categories.firstOrNull { it.path in selected } },
                     ),
                     BarAction(
@@ -402,7 +403,7 @@ fun CategoryManagerScreen(
                     BarAction(
                         label = S("删除"),
                         icon = Icons.Filled.Delete,
-                        enabled = selected.isNotEmpty(),
+                        enabled = selected.isNotEmpty() && NotesStore.DEFAULT !in selected,
                         onClick = { deleting = selected.toList() },
                     ),
                 ),

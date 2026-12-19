@@ -168,11 +168,21 @@ fun FifaryApp() {
                     onOpenCategory = { path -> navigator.selectCategory(path) },
                     onOpenTrash = { navigator.selectCategory(NotesStore.TRASH) },
                     onOpenSecret = { navigator.selectCategory(NotesStore.PRIVATE) },
-                    onCreate = { name -> NotesStore.createFolder(name) },
-                    onRename = { from, to -> NotesStore.renameFolder(from, to) },
+                    onCreate = { name ->
+                        if (!NotesStore.createFolder(name)) {
+                            Toast.makeText(context, S("分组名无效、已存在或目录不可写"), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onRename = { from, to ->
+                        if (from != to.trim() && !NotesStore.renameFolder(from, to)) {
+                            Toast.makeText(context, S("分组名无效、已存在或目录不可写"), Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onDelete = { path -> NotesStore.deleteFolder(path) },
                     onSetSecret = { path ->
-                        PrivateVault.key?.let { key -> NotesStore.makeSecret(setOf(path), key) }
+                        PrivateVault.key?.let { key ->
+                            NotesStore.makeSecret(NotesStore.notesFor(path).map { it.path }.toSet(), key)
+                        }
                     },
                     onReorder = { order -> SettingsStore.updateFolderOrder(order) },
                     onClose = { navigator.back() },

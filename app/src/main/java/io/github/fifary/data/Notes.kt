@@ -192,26 +192,31 @@ object NotesStore {
             .map { FolderEntry(path = it, name = it, noteCount = countIn(it)) }
     }
 
+    private fun availableFolder(name: String): Boolean {
+        if (name.isEmpty() || name.startsWith('.') || '/' in name || '\\' in name) return false
+        if (name in setOf(TRASH, PRIVATE, DEFAULT, Attach.DIR, "assets")) return false
+        return folders().none { it.path == name }
+    }
+
     fun createFolder(name: String): Boolean {
         val clean = name.trim()
-        if (clean.isEmpty() || clean.contains('/')) return false
-        if (clean == TRASH || clean == PRIVATE || clean == DEFAULT) return false
-        if (folders().any { it.path == clean }) return false
+        if (!availableFolder(clean) || !Vault.makeFolder(clean)) return false
         emptyFolders.add(clean)
-        Vault.makeFolder(clean)
         return true
     }
 
     fun renameFolder(from: String, to: String): Boolean {
         val clean = to.trim()
-        if (clean.isEmpty() || clean.contains('/') || clean == from) return false
-        if (clean == TRASH || clean == PRIVATE || clean == DEFAULT) return false
-        if (folders().any { it.path == clean }) return false
+        if (from == DEFAULT || !availableFolder(clean) || !Vault.renameFolder(from, clean)) return false
         all.replaceAll { note ->
-            if (note.folder == from) note.copy(path = "$clean/${note.name}.md") else note
+            if (note.path.startsWith("$from/")) {
+                PrivateVault.forget(note.path)
+                note.copy(path = clean + note.path.removePrefix(from))
+            } else note
         }
-        if (emptyFolders.remove(from)) emptyFolders.add(clean)
-        Vault.renameFolder(from, clean)
+        emptyFolders.replaceAll { path ->
+            if (path == from || path.startsWith("$from/")) clean + path.removePrefix(from) else path
+        }
         // 拖动排的顺序是按名字记的，改名后要跟着换，不然这个分组会跳到队尾
         if (SettingsStore.folderOrder.contains(from)) {
             SettingsStore.updateFolderOrder(SettingsStore.folderOrder.map { if (it == from) clean else it })
@@ -220,8 +225,11 @@ object NotesStore {
     }
 
     fun deleteFolder(path: String) {
-        val hit = all.filter { it.folder == path && it.deletedAt == 0L }.map { it.path }.toSet()
-        delete(hit)
+        if (path == DEFAULT) return
+        // 分组页只显示公开笔记，不能把隐含的私密笔记一起送进回收站。
+        delete(notesFor(path).map { it.path }.toSet())
+        emptyFolders.remove(path)
+        Vault.removeEmptyFolder(path)
     }
 
     private fun expand(paths: Set<String>): List<Note> =

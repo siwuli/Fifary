@@ -74,4 +74,27 @@ class NotesTest {
         assertEquals("新内容", Vault.open(tmp.root)!!.single().body)
         assertEquals(NotesStore.byPath(fresh), Vault.open(tmp.root)!!.single())
     }
+
+    @Test fun onlyPublishFolderChangesAfterSuccess() {
+        assertFalse(NotesStore.createFolder(".."))
+        assertFalse(NotesStore.createFolder("assets"))
+        assertTrue(NotesStore.createFolder("空组"))
+        val existing = File(tmp.root, "已存在").apply { mkdir() }
+        assertFalse(NotesStore.renameFolder("空组", existing.name))
+        assertTrue(NotesStore.folders().any { it.name == "空组" })
+        assertTrue(NotesStore.renameFolder("空组", "新组"))
+        NotesStore.deleteFolder("新组")
+        assertFalse(File(tmp.root, "新组").exists())
+        assertFalse(NotesStore.folders().any { it.name == "新组" })
+    }
+
+    @Test fun deletingVisibleGroupKeepsPrivateNotes() {
+        val secret = Note("工作/私密.md", "密文", 1, 2, secret = true)
+        Vault.save(secret)
+        NotesStore.all.add(secret)
+        val other = NotesStore.save("", "工作", "公开", "普通笔记")
+        NotesStore.deleteFolder("工作")
+        assertEquals(secret, NotesStore.byPath(secret.path))
+        assertTrue(NotesStore.byPath(other)!!.deletedAt > 0)
+    }
 }

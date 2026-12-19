@@ -58,19 +58,24 @@ object Vault {
         fileFor(from)?.renameTo(dst)
     }
 
-    fun makeFolder(name: String) {
-        root?.let { File(it, name).mkdirs() }
+    fun makeFolder(name: String): Boolean = fileFor(name)?.mkdir() == true
+
+    fun renameFolder(from: String, to: String): Boolean {
+        val src = fileFor(from) ?: return false
+        val dst = fileFor(to) ?: return false
+        if (!src.isDirectory || dst.exists()) return false
+        return src.renameTo(dst)
     }
 
-    fun renameFolder(from: String, to: String) {
-        val dir = root ?: return
-        File(dir, from).renameTo(File(dir, to))
+    fun removeEmptyFolder(name: String): Boolean {
+        val folder = fileFor(name) ?: return false
+        return folder.isDirectory && folder.listFiles()?.isEmpty() == true && folder.delete()
     }
 
     // 盘上真空着的目录：用户建了分组但还没写笔记。附件目录不是分组
     fun emptyFolderNames(): List<String> = root?.listFiles()
         ?.filter {
-            it.isDirectory && !it.name.startsWith(".") && it.name != Attach.DIR &&
+            it.isDirectory && !it.name.startsWith(".") && it.name != Attach.DIR && it.name != "assets" &&
                 it.listFiles()?.isEmpty() == true
         }
         ?.map { it.name }
