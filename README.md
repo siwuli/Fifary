@@ -48,7 +48,7 @@ vault/
 ## 构建
 
 ```bash
-# JDK 17 + Android SDK 36
+# 设置 JAVA_HOME 指向 JDK 17 或 Android Studio 自带的 JBR，安装 Android SDK 36.1
 ./gradlew assembleDebug
 ```
 
