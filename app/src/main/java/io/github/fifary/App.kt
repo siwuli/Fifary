@@ -42,6 +42,14 @@ fun FifaryApp() {
         val lifecycle = LocalLifecycleOwner.current
         val context = LocalContext.current
 
+        fun applyChange(operation: () -> Unit) {
+            try {
+                operation()
+            } catch (error: Exception) {
+                Toast.makeText(context, S("部分操作未完成，请检查文件和存储权限"), Toast.LENGTH_SHORT).show()
+            }
+        }
+
         // 私密区域 = 私密列表或一篇私密笔记。只有真的离开这块区域才上锁：
         // 在私密列表里打开一篇笔记、或者在里面新建，都不该再要一次密码
         val inPrivate = privateArea(navigator.stack.last())
@@ -100,20 +108,21 @@ fun FifaryApp() {
                             navigator.open(Screen.Editor(note.path, area))
                         },
                         onCreate = { navigator.open(Screen.Editor("", folder), fromBubble = true) },
-                        onMove = { paths, target -> NotesStore.move(paths, target) },
-                        onDelete = { paths -> NotesStore.delete(paths) },
-                        onRestore = { paths -> NotesStore.restore(paths) },
-                        onPurge = { paths -> NotesStore.purge(paths) },
-                        onPin = { paths -> NotesStore.togglePin(paths) },
+                        onMove = { paths, target -> applyChange { NotesStore.move(paths, target) } },
+                        onDelete = { paths -> applyChange { NotesStore.delete(paths) } },
+                        onRestore = { paths -> applyChange { NotesStore.restore(paths) } },
+                        onPurge = { paths -> applyChange { NotesStore.purge(paths) } },
+                        onPin = { paths -> applyChange { NotesStore.togglePin(paths) } },
                         onSetSecret = { paths, secret ->
                             val key = PrivateVault.key
                             if (key != null) {
                                 if (secret) {
-                                    NotesStore.makeSecret(paths, key)
-                                    // 设为私密 = 把它们挪进私密笔记那一页
-                                    navigator.toRoot(Screen.Notes(NotesStore.PRIVATE))
+                                    applyChange {
+                                        NotesStore.makeSecret(paths, key)
+                                        navigator.toRoot(Screen.Notes(NotesStore.PRIVATE))
+                                    }
                                 } else {
-                                    NotesStore.makePublic(paths, key)
+                                    applyChange { NotesStore.makePublic(paths, key) }
                                 }
                             }
                         },
@@ -178,10 +187,10 @@ fun FifaryApp() {
                             Toast.makeText(context, S("分组名无效、已存在或目录不可写"), Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onDelete = { path -> NotesStore.deleteFolder(path) },
+                    onDelete = { path -> applyChange { NotesStore.deleteFolder(path) } },
                     onSetSecret = { path ->
                         PrivateVault.key?.let { key ->
-                            NotesStore.makeSecret(NotesStore.notesFor(path).map { it.path }.toSet(), key)
+                            applyChange { NotesStore.makeSecret(NotesStore.notesFor(path).map { it.path }.toSet(), key) }
                         }
                     },
                     onReorder = { order -> SettingsStore.updateFolderOrder(order) },

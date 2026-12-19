@@ -235,33 +235,41 @@ object NotesStore {
     private fun expand(paths: Set<String>): List<Note> =
         all.filter { note -> paths.any { it == note.path || note.path.startsWith("$it/") } }
 
-    // 删除 = 进最近删除，30 天后清掉；置顶照旧。文件留在原目录，靠文件头的 deleted 认出来
+    // 批量操作按篇提交。某一篇失败时，列表仍与已经成功写入的文件保持一致。
+    private fun changeNotes(paths: Set<String>, change: (Note) -> Note) {
+        val hit = expand(paths).mapTo(hashSetOf()) { it.path }
+        for (i in all.indices) {
+            val old = all[i]
+            if (old.path !in hit) continue
+            val next = change(old)
+            if (next == old) continue
+            Vault.save(next)
+            PrivateVault.forget(old.path)
+            all[i] = next
+        }
+    }
+
     fun delete(paths: Set<String>) {
         val time = System.currentTimeMillis()
-        val hit = expand(paths).map { it.path }.toSet()
-        all.replaceAll { note ->
-            if (note.path in hit) note.copy(deletedAt = time, pinned = false) else note
-        }
-        saveAll(hit)
+        changeNotes(paths) { it.copy(deletedAt = time, pinned = false) }
     }
 
-    fun restore(paths: Set<String>) {
-        val hit = expand(paths).map { it.path }.toSet()
-        all.replaceAll { note -> if (note.path in hit) note.copy(deletedAt = 0L) else note }
-        saveAll(hit)
-    }
+    fun restore(paths: Set<String>) = changeNotes(paths) { it.copy(deletedAt = 0L) }
 
     fun purge(paths: Set<String>) {
-        val hit = expand(paths).map { it.path }.toSet()
-        all.removeAll { it.path in hit }
-        hit.forEach(Vault::remove)
+        for (note in expand(paths)) {
+            Vault.remove(note.path)
+            PrivateVault.forget(note.path)
+            all.remove(note)
+        }
     }
 
     fun purgeExpiredTrash() {
         val deadline = System.currentTimeMillis() - TRASH_KEEP_MS
-        val dead = all.filter { it.deletedAt in 1L..deadline }.map { it.path }
-        all.removeAll { it.path in dead }
-        dead.forEach(Vault::remove)
+        for (note in all.filter { it.deletedAt in 1L..deadline }) {
+            // 自动清理遇到只读文件保留条目，下次再试，不能影响启动。
+            runCatching { purge(setOf(note.path)) }
+        }
     }
 
     // 移动 = 改路径（分类即目录），盘上就是重命名文件；移到「默认」= 挪回 vault 根
@@ -273,46 +281,23 @@ object NotesStore {
             val at = all.indexOfFirst { it.path == note.path }
             if (at >= 0) {
                 Vault.move(note.path, path)
+                PrivateVault.forget(note.path)
                 all[at] = all[at].copy(path = path)
             }
         }
     }
 
-    fun togglePin(paths: Set<String>) {
-        val hit = expand(paths).map { it.path }.toSet()
-        all.replaceAll { note -> if (note.path in hit) note.copy(pinned = !note.pinned) else note }
-        saveAll(hit)
+    fun togglePin(paths: Set<String>) = changeNotes(paths) { it.copy(pinned = !it.pinned) }
+
+    fun makeSecret(paths: Set<String>, key: ByteArray) = changeNotes(paths) {
+        if (it.secret) it else it.copy(body = Secret.encrypt(key, it.body), secret = true)
     }
 
-    // 设为私密 / 取消私密。加密和解密都在这里做，别的层只看到明文。
-    fun makeSecret(paths: Set<String>, key: ByteArray) {
-        val hit = expand(paths).map { it.path }.toSet()
-        all.replaceAll { note ->
-            if (note.path in hit && !note.secret) {
-                note.copy(body = Secret.encrypt(key, note.body), secret = true)
-            } else {
-                note
-            }
+    fun makePublic(paths: Set<String>, key: ByteArray) = changeNotes(paths) {
+        if (!it.secret) it else {
+            val plain = checkNotNull(Secret.decrypt(key, it.body)) { "私密笔记无法读取" }
+            it.copy(body = plain, secret = false)
         }
-        saveAll(hit)
-    }
-
-    fun makePublic(paths: Set<String>, key: ByteArray) {
-        val hit = expand(paths).map { it.path }.toSet()
-        all.replaceAll { note ->
-            if (note.path in hit && note.secret) {
-                // 解不开就让它保持私密：把密文当正文留下来等于毁掉这篇笔记
-                val plain = Secret.decrypt(key, note.body)
-                if (plain == null) note else note.copy(body = plain, secret = false)
-            } else {
-                note
-            }
-        }
-        saveAll(hit)
-    }
-
-    private fun saveAll(paths: Set<String>) {
-        paths.forEach { path -> byPath(path)?.let(Vault::save) }
     }
 
     // 搜索标题和正文。私密笔记传进来的是已解密的明文。

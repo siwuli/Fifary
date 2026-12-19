@@ -97,4 +97,19 @@ class NotesTest {
         assertEquals(secret, NotesStore.byPath(secret.path))
         assertTrue(NotesStore.byPath(other)!!.deletedAt > 0)
     }
+
+    @Test fun failedMoveAndPinLeaveListUnchanged() {
+        val path = NotesStore.save("", "", "原名", "原文")
+        val before = NotesStore.byPath(path)
+        File(tmp.root, "工作").writeText("占用")
+        assertThrows(IllegalStateException::class.java) { NotesStore.move(setOf(path), "工作") }
+        assertEquals(before, NotesStore.byPath(path))
+        val file = File(tmp.root, path)
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        assertThrows(java.io.IOException::class.java) { NotesStore.togglePin(setOf(path)) }
+        assertEquals(before, NotesStore.byPath(path))
+        assertThrows(IllegalStateException::class.java) { NotesStore.purge(setOf(path)) }
+        assertEquals(before, NotesStore.byPath(path))
+    }
 }

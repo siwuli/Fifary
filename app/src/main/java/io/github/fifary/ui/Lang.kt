@@ -11,6 +11,7 @@ object Lang {
 
     val dict = mapOf(
         // 通用
+        "部分操作未完成，请检查文件和存储权限" to "Some changes failed. Check files and storage permissions.",
         "分组名无效、已存在或目录不可写" to "Invalid or duplicate folder name, or folder not writable",
         "保存失败，请检查笔记和存储空间后重试" to "Could not save. Check the note and available storage, then try again.",
         "取消" to "Cancel",

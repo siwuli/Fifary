@@ -49,13 +49,16 @@ object Vault {
     }
 
     fun remove(path: String) {
-        fileFor(path)?.delete()
+        val file = checkNotNull(fileFor(path))
+        check(!file.exists() || (file.isFile && file.delete())) { "笔记删除失败" }
     }
 
     fun move(from: String, to: String) {
-        val dst = fileFor(to) ?: return
-        dst.parentFile?.mkdirs()
-        fileFor(from)?.renameTo(dst)
+        if (from == to) return
+        val dst = checkNotNull(fileFor(to))
+        val parent = checkNotNull(dst.parentFile)
+        check(parent.isDirectory || parent.mkdirs())
+        java.nio.file.Files.move(checkNotNull(fileFor(from)).toPath(), dst.toPath())
     }
 
     fun makeFolder(name: String): Boolean = fileFor(name)?.mkdir() == true

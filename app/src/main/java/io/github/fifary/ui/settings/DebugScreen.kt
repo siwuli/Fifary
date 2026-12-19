@@ -90,8 +90,9 @@ fun DebugScreen(onBack: () -> Unit) {
             onConfirm = {
                 askEmpty = false
                 val paths = NotesStore.notesFor(NotesStore.TRASH).map { it.path }.toSet()
-                NotesStore.purge(paths)
-                toast(S("已清空"))
+                runCatching { NotesStore.purge(paths) }
+                    .onSuccess { toast(S("已清空")) }
+                    .onFailure { toast(S("部分操作未完成，请检查文件和存储权限")) }
             },
         )
     }
