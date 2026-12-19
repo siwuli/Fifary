@@ -139,7 +139,7 @@ object NotesStore {
         // 结尾的换行不算改（读回来带不带它取决于文件怎么写的）；
         // 私密笔记每次都重新加密、密文必然不同，只能拿明文比
         val untouched = previousBody.trimEnd('\n') == body.trimEnd('\n')
-        if (fresh == existing.path && untouched) return fresh
+        if (untouched) return existing.path
         val stored = if (existing.secret) Secret.encrypt(checkNotNull(key), body) else body
         val at = all.indexOfFirst { it.path == existing.path }
         check(at >= 0)

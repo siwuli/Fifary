@@ -121,4 +121,12 @@ class NotesTest {
         File(tmp.root, "other.jpg").writeText("other")
         assertNull(Attach.resolve(vault, "../other.jpg"))
     }
+
+    @Test fun openingImportedNoteKeepsItsFilenameAndFormatting() {
+        val text = "# 外部标题\r\n\r\n![说明](assets/a.jpg)\r\n"
+        val file = File(tmp.root, "固定名称.md").apply { writeText(text) }
+        NotesStore.all.addAll(Vault.open(tmp.root)!!)
+        assertEquals(file.name, NotesStore.save(file.name, "", "外部标题", text))
+        assertEquals(text, file.readText())
+    }
 }

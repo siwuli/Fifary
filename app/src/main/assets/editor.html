@@ -196,7 +196,7 @@ function ser(node) {
     else if (tag === 'U') s += fmt('<u>', '</u>', n);
     else if (tag === 'MARK') s += fmt('<mark>', '</mark>', n);
     else if (tag === 'A') s += '[' + ser(n) + '](' + n.getAttribute('href') + ')';
-    else if (tag === 'IMG') s += '![](' + n.getAttribute('src') + ')';
+    else if (tag === 'IMG') s += '![' + (n.getAttribute('alt') || '') + '](' + n.getAttribute('src') + ')';
     else if (tag === 'BR') s += '\n';
     else if (tag === 'SPAN' && n.className.indexOf('player') >= 0) {
       s += '[' + n.getAttribute('data-label') + '](' + n.getAttribute('data-src') + ')';
@@ -352,6 +352,7 @@ function seedTitle() {
   document.body.appendChild(p);
 }
 
+var originalMd, initialSerialization;
 function setMd(md) {
   document.body.innerHTML = mdToHtml(md);
   syncTodos();
@@ -366,12 +367,18 @@ function setMd(md) {
     document.body.replaceChild(h, head);
   }
   keepEmpty();
+  originalMd = md;
+  initialSerialization = htmlToMd();
   hist = [];
   at = -1;
   snap();
 }
 
-function getMd() { return htmlToMd(); }
+// 仅打开或撤销回原样时，保留导入笔记的原始 Markdown 和换行。
+function getMd() {
+  var current = htmlToMd();
+  return current === initialSerialization ? originalMd : current;
+}
 
 // 撤销/重做：WebView 失焦后 execCommand('undo') 不管用，自己留快照
 var hist = [], at = -1, pending = 0;
