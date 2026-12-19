@@ -96,8 +96,8 @@ fun SettingsScreen(
     fun relocate(target: File) {
         pickStorage = false
         val ok = Storage.relocate(context, target)
-        NotesStore.reload(context)
-        toast(S(if (ok) "已切换存储位置" else "切换失败，文件没有动"))
+        if (ok) NotesStore.reload(context)
+        toast(S(if (ok) "已切换存储位置" else "未切换，请检查目录权限、重名文件和目录嵌套"))
     }
 
     val exportLauncher = rememberLauncherForActivityResult(

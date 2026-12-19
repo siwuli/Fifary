@@ -33,25 +33,43 @@ object Storage {
         else -> "自定义目录"
     }
 
-    // 拷完数一遍文件数，对得上才切路径；旧目录留着（删数据的事不替用户做）
-    fun relocate(context: Context, target: File): Boolean {
-        val from = root(context)
-        if (from.absolutePath == target.absolutePath) return true
-        return runCatching {
-            target.mkdirs()
-            val files = from.walkTopDown().filter { it.isFile }.toList()
-            for (file in files) {
-                val dst = File(target, file.relativeTo(from).invariantSeparatorsPath)
-                dst.parentFile?.mkdirs()
-                file.copyTo(dst, overwrite = true)
+    // 先检查整棵目录树，切换位置不能覆盖同名的其他笔记。
+    internal fun copyVault(source: File, destination: File) {
+        val from = source.canonicalFile
+        val target = destination.canonicalFile
+        if (from == target) return
+        require(from.isDirectory && !target.toPath().startsWith(from.toPath()) &&
+            !from.toPath().startsWith(target.toPath())) { "笔记库目录不能相互包含" }
+        val tree = from.walkTopDown().onFail { _, error -> throw error }.map { file ->
+            val dst = File(target, file.relativeTo(from).path)
+            check(dst.canonicalFile.toPath().startsWith(target.toPath()))
+            if (dst.exists()) {
+                check(if (file.isDirectory) dst.isDirectory else dst.isFile && file.sameContents(dst)) {
+                    "目标已有不同内容的同名文件"
+                }
             }
-            if (target.walkTopDown().count { it.isFile } < files.size) return false
-            SettingsStore.updateVaultPath(
-                if (target.absolutePath == internalRoot(context).absolutePath) INTERNAL else target.absolutePath
-            )
-            true
-        }.getOrDefault(false)
+            file to dst
+        }.toList()
+        for ((file, dst) in tree) {
+            if (file.isDirectory) {
+                check(dst.isDirectory || dst.mkdirs())
+            } else if (!dst.exists()) {
+                dst.writeSafely(replace = false) { tmp ->
+                    file.inputStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    check(file.sameContents(tmp))
+                    tmp.setLastModified(file.lastModified())
+                }
+            }
+        }
     }
+
+    fun relocate(context: Context, target: File): Boolean = runCatching {
+        copyVault(root(context), target)
+        SettingsStore.updateVaultPath(
+            if (target.canonicalFile == internalRoot(context).canonicalFile) INTERNAL else target.absolutePath
+        )
+        true
+    }.getOrDefault(false)
 
     fun notes(context: Context): Int = root(context).walkTopDown().count { it.isFile && it.extension == "md" }
 

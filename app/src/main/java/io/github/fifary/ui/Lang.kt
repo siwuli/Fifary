@@ -11,6 +11,7 @@ object Lang {
 
     val dict = mapOf(
         // 通用
+        "未切换，请检查目录权限、重名文件和目录嵌套" to "Storage unchanged. Check permissions, filename conflicts and nested folders.",
         "无法打开相机" to "Cannot open camera",
         "无法保存照片，请检查存储空间" to "Could not save photo. Check available storage.",
         "部分操作未完成，请检查文件和存储权限" to "Some changes failed. Check files and storage permissions.",
