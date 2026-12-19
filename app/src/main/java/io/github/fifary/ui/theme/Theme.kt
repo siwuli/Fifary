@@ -1,6 +1,6 @@
 package io.github.fifary.ui.theme
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
@@ -19,7 +19,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -148,7 +147,7 @@ fun FifaryTheme(content: @Composable () -> Unit) {
     // 状态栏/导航栏的图标颜色只认系统那边设的，跟 Compose 里的深浅不一定同一步，
     // 得自己按当前的深浅主题改一次，不然浅色栏配白图标就看不见了
     val view = LocalView.current
-    val window = (LocalContext.current as? Activity)?.window
+    val window = LocalActivity.current?.window
     if (window != null && !view.isInEditMode) {
         SideEffect {
             WindowCompat.getInsetsController(window, view).apply {
