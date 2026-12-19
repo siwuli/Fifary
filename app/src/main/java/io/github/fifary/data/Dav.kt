@@ -146,26 +146,19 @@ object Dav {
                                 tally.down(rel)
                             }
                         }
-                        // 两边都动过：大小一样就是同一份内容（多半只是时间差），取新的；不一样才留副本
-                        item.size == file.length() && item.size > 0 -> {
-                            if (file.lastModified() > item.time) {
-                                put(base + encodePath(rel), file)
-                                tally.up(rel)
-                            } else {
-                                get(item.url, file, item.time)
-                                tally.down(rel)
-                            }
-                        }
-                        file.lastModified() > item.time -> {
-                            get(item.url, conflictOf(file), item.time)
-                            put(base + encodePath(rel), file)
-                            tally.up(rel)
-                            tally.down(rel)
-                        }
                         else -> {
-                            file.copyTo(conflictOf(file), overwrite = true)
-                            get(item.url, file, item.time)
-                            tally.down(rel)
+                            // 同样的字节数不代表同一篇笔记。只下载一次，确认存在冲突再保存副本。
+                            val localNewer = file.lastModified() > item.time
+                            val changed = resolveConflict(file, localNewer) { remoteCopy ->
+                                get(item.url, remoteCopy, item.time)
+                            }
+                            if (changed) {
+                                tally.down(rel)
+                                if (localNewer) {
+                                    put(base + encodePath(rel), file)
+                                    tally.up(rel)
+                                }
+                            }
                         }
                     }
                 }
@@ -234,16 +227,33 @@ object Dav {
     }
 
     // 冲突不覆盖：另存一份「名字 (冲突 时间)」放同一个目录，下一轮它会自己传上去
-    private fun conflictOf(file: File): File {
-        val stamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US).format(Date())
-        val name = file.name
-        val dot = name.lastIndexOf('.')
-        val tagged = if (dot > 0) {
-            name.substring(0, dot) + " (冲突 $stamp)" + name.substring(dot)
-        } else {
-            "$name (冲突 $stamp)"
+    internal fun resolveConflict(file: File, localNewer: Boolean, fetch: (File) -> Unit): Boolean {
+        val before = file.lastModified() to file.length()
+        val incoming = File.createTempFile(".fifary-remote-", ".tmp", file.parentFile)
+        try {
+            fetch(incoming)
+            check(before == (file.lastModified() to file.length())) { "同步期间笔记有改动，请重试" }
+            if (file.sameContents(incoming)) return false
+            val stamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US).format(Date())
+            val ext = if (file.extension.isEmpty()) "" else ".${file.extension}"
+            var n = 1
+            var conflict: File
+            do {
+                val suffix = if (n == 1) "" else " $n"
+                conflict = File(file.parentFile, "${file.nameWithoutExtension} (冲突 $stamp)$suffix$ext")
+                n++
+            } while (conflict.exists())
+
+            if (localNewer) {
+                java.nio.file.Files.move(incoming.toPath(), conflict.toPath())
+            } else {
+                conflict.writeSafely(replace = false) { tmp -> file.inputStream().use { src -> tmp.outputStream().use { src.copyTo(it) } } }
+                java.nio.file.Files.move(incoming.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            }
+            return true
+        } finally {
+            incoming.delete()
         }
-        return File(file.parentFile, tagged)
     }
 
     // ---- WebDAV ----
@@ -334,14 +344,10 @@ object Dav {
         call(url, "GET", null).use { response ->
             if (!response.isSuccessful) error("下载失败 HTTP ${response.code}")
             val body = response.body ?: error("下载失败：没有内容")
-            // 先写临时文件再改名：下到一半断了，本地原来的文件还在
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
+            file.writeSafely { tmp ->
+                body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                if (stamp > 0L) tmp.setLastModified(stamp)
             }
-            file.setLastModified(if (stamp > 0L) stamp else System.currentTimeMillis())
         }
     }
 

@@ -21,3 +21,24 @@ internal fun File.writeSafely(replace: Boolean = true, write: (File) -> Unit) {
         tmp.delete()
     }
 }
+
+internal fun File.sameContents(other: File): Boolean {
+    if (length() != other.length()) return false
+    inputStream().buffered().use { left ->
+        other.inputStream().buffered().use { right ->
+            val a = ByteArray(DEFAULT_BUFFER_SIZE)
+            val b = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = left.read(a)
+                if (count < 0) return right.read() < 0
+                var pos = 0
+                while (pos < count) {
+                    val n = right.read(b, pos, count - pos)
+                    if (n < 0) return false
+                    pos += n
+                }
+                for (i in 0 until count) if (a[i] != b[i]) return false
+            }
+        }
+    }
+}
