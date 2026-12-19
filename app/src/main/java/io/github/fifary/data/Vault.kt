@@ -34,15 +34,17 @@ object Vault {
 
     internal fun exists(path: String): Boolean = fileFor(path)?.exists() == true
 
-    fun save(note: Note) {
-        val file = fileFor(note.path) ?: return
-        file.parentFile?.mkdirs()
-        // 先写临时文件再改名：写到一半被杀掉，旧笔记还在（.md.tmp 不会被当成笔记读）
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(encode(note))
-        if (!tmp.renameTo(file)) {
-            file.writeText(encode(note))
-            tmp.delete()
+    fun save(note: Note) = saveAs(note, note.path)
+
+    fun saveAs(note: Note, oldPath: String) {
+        val file = checkNotNull(fileFor(note.path))
+        val old = if (oldPath.isNotEmpty() && oldPath != note.path) {
+            checkNotNull(fileFor(oldPath)).also { check(it.isFile) { "原笔记已移动" } }
+        } else null
+        file.writeSafely(replace = oldPath == note.path) { it.writeText(encode(note)) }
+        if (old != null && !old.delete()) {
+            file.delete()
+            error("无法移除旧文件，改名失败")
         }
     }
 

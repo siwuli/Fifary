@@ -45,4 +45,33 @@ class NotesTest {
         }
         assertTrue(tmp.root.listFiles()!!.isEmpty())
     }
+
+    @Test fun interruptedWriteKeepsOldFile() {
+        val file = File(tmp.root, "old.md").apply { writeText("原文") }
+        assertThrows(IllegalStateException::class.java) {
+            file.writeSafely {
+                it.writeText("仅写一部分")
+                error("磁盘已满")
+            }
+        }
+        assertEquals("原文", file.readText())
+        assertEquals(listOf(file), tmp.root.listFiles()!!.toList())
+    }
+
+    @Test fun failedNewNoteDoesNotAppearInMemory() {
+        File(tmp.root, "位置").writeText("已存在")
+        assertThrows(IllegalStateException::class.java) {
+            NotesStore.save("", "位置", "标题", "内容")
+        }
+        assertTrue(NotesStore.all.isEmpty())
+    }
+
+    @Test fun renameCommitsContentBeforeRemovingOldFile() {
+        val old = NotesStore.save("", "", "原名", "原文")
+        val fresh = NotesStore.save(old, "", "新名", "新内容")
+        assertFalse(File(tmp.root, old).exists())
+        assertEquals("新名.md", fresh)
+        assertEquals("新内容", Vault.open(tmp.root)!!.single().body)
+        assertEquals(NotesStore.byPath(fresh), Vault.open(tmp.root)!!.single())
+    }
 }

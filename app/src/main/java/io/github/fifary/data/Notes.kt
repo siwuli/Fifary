@@ -122,8 +122,8 @@ object NotesStore {
                 updatedAt = time,
                 secret = secret,
             )
+            Vault.saveAs(note, "")
             all.add(0, note)
-            Vault.save(note)
             return fresh
         }
 
@@ -139,12 +139,11 @@ object NotesStore {
         val untouched = previousBody.trimEnd('\n') == body.trimEnd('\n')
         if (fresh == existing.path && untouched) return fresh
         val stored = if (existing.secret) Secret.encrypt(checkNotNull(key), body) else body
-        if (fresh != existing.path) Vault.move(existing.path, fresh)
         val at = all.indexOfFirst { it.path == existing.path }
-        if (at >= 0) {
-            all[at] = existing.copy(path = fresh, body = stored, updatedAt = time)
-            Vault.save(all[at])
-        }
+        check(at >= 0)
+        val next = existing.copy(path = fresh, body = stored, updatedAt = time)
+        Vault.saveAs(next, existing.path)
+        all[at] = next
         PrivateVault.forget(existing.path)
         PrivateVault.forget(fresh)
         return fresh
