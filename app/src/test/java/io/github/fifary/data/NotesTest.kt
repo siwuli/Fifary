@@ -129,4 +129,15 @@ class NotesTest {
         assertEquals(file.name, NotesStore.save(file.name, "", "外部标题", text))
         assertEquals(text, file.readText())
     }
+
+    @Test fun privatePreviewInvalidatedWhenContentsChangeEvenWithSameTimestamp() {
+        val key = Secret.newDataKey()
+        PrivateVault.adopt(key)
+        val first = Note("note.md", Secret.encrypt(key, "before"), 1, 2, secret = true)
+        assertEquals("before", PrivateVault.plain(first))
+        val next = first.copy(body = Secret.encrypt(key, "after"))
+        assertEquals("after", PrivateVault.plain(next))
+        PrivateVault.lock()
+        assertEquals("", PrivateVault.plain(next))
+    }
 }

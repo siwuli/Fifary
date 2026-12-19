@@ -1,7 +1,19 @@
 package io.github.fifary
 
 import io.github.fifary.ui.S
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import io.github.fifary.ui.list.LockedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,14 +65,25 @@ fun FifaryApp() {
         // 私密区域 = 私密列表或一篇私密笔记。只有真的离开这块区域才上锁：
         // 在私密列表里打开一篇笔记、或者在里面新建，都不该再要一次密码
         val inPrivate = privateArea(navigator.stack.last())
-        DisposableEffect(inPrivate) {
-            onDispose { if (inPrivate) PrivateVault.lock() }
+        val window = LocalActivity.current?.window
+        DisposableEffect(inPrivate, window) {
+            val flag = WindowManager.LayoutParams.FLAG_SECURE
+            val alreadySecure = window?.attributes?.flags?.and(flag) == flag
+            if (inPrivate) window?.addFlags(flag)
+            onDispose {
+                if (inPrivate) {
+                    PrivateVault.lock()
+                    if (!alreadySecure) window?.clearFlags(flag)
+                }
+            }
         }
 
         // 一进私密区就自己弹验证，不用再点一下；取消之后那一下留给页面上的按钮。
         // 放在这里而不是列表页：列表页在后台栈里还挂着，别的地方不该突然冒出一张验证薄片
         LaunchedEffect(inPrivate, PrivateVault.unlocked) {
-            if (inPrivate && !PrivateVault.unlocked) gate.run { }
+            if (inPrivate && !PrivateVault.unlocked && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                gate.run { }
+            }
         }
 
         DisposableEffect(lifecycle) {
@@ -155,15 +178,31 @@ fun FifaryApp() {
                     // 换笔记时必须重开编辑页：页面槽位会被复用，WebView 里还是上一条的正文，
                     // 点完成就把上一条的内容写进这一条（真把用户笔记覆盖过）
                     key(screen.path) {
-                        EditorScreen(
-                            note = note,
-                            folder = note?.folder ?: screen.folder,
-                            onDiscard = { navigator.back() },
-                            onStash = { title, body -> stash(title, body) },
-                            onSave = { title, body ->
-                                if (stash(title, body)) navigator.back()
-                            },
-                        )
+                        val locked = (screen.folder == NotesStore.PRIVATE || note?.secret == true) && !PrivateVault.unlocked
+                        var opened by remember { mutableStateOf(!locked) }
+                        LaunchedEffect(locked) { if (!locked) opened = true }
+                        // 未解锁时不初始化空白正文。切后台后保留已有编辑器，但遮住内容并清掉输入焦点。
+                        Box(Modifier.fillMaxSize()) {
+                            if (opened) {
+                                Box(if (locked) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier) {
+                                    EditorScreen(
+                                        note = note,
+                                        folder = note?.folder ?: screen.folder,
+                                        onDiscard = { navigator.back() },
+                                        onStash = { title, body -> stash(title, body) },
+                                        onSave = { title, body ->
+                                            if (stash(title, body)) navigator.back()
+                                        },
+                                    )
+                                }
+                            }
+                            if (locked) {
+                                val focus = LocalFocusManager.current
+                                LaunchedEffect(Unit) { focus.clearFocus(force = true) }
+                                Surface(Modifier.fillMaxSize()) { LockedState(0.dp) { gate.run { } } }
+                                BackHandler { navigator.back() }
+                            }
+                        }
                     }
                 }
 

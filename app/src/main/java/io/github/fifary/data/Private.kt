@@ -16,7 +16,7 @@ object PrivateVault {
         private set
 
     // 解密结果缓存：列表每帧都会取预览，不能每帧跑一次 AES
-    private val cache = HashMap<String, Pair<Long, String>>()
+    private val cache = HashMap<String, Pair<String, String>>()
 
     val enabled: Boolean get() = SettingsStore.secretWrapped != null
     val unlocked: Boolean get() = key != null
@@ -83,10 +83,10 @@ object PrivateVault {
 
     fun plain(note: Note): String {
         if (!note.secret) return note.body
-        cache[note.path]?.let { (at, text) -> if (at == note.updatedAt) return text }
         val current = key ?: return ""
+        cache[note.path]?.let { (body, text) -> if (body == note.body) return text }
         val text = Secret.decrypt(current, note.body) ?: return ""
-        cache[note.path] = note.updatedAt to text
+        cache[note.path] = note.body to text
         return text
     }
 

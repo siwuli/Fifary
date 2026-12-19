@@ -584,7 +584,7 @@ private fun FloatingNewButton(onCreate: () -> Unit) {
 }
 
 @Composable
-private fun LockedState(topInset: Dp, onUnlock: () -> Unit) {
+internal fun LockedState(topInset: Dp, onUnlock: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
