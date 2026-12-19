@@ -31,6 +31,32 @@ import java.util.concurrent.TimeUnit
 object Dav {
 
     enum class Mode { UPLOAD, DOWNLOAD, BOTH }
+    internal enum class Action { UPLOAD, DOWNLOAD, DELETE_LOCAL, DELETE_REMOTE, COMPARE, KEEP, SKIP }
+
+    // null 表示该端文件不存在。单向操作跳过反方向的变化，下一次仍以旧索引为准。
+    internal fun action(mode: Mode, local: Boolean?, remote: Boolean?): Action {
+        val direction = when {
+            local == null && remote == null -> Action.KEEP
+            local == null -> if (remote == false) Action.DELETE_REMOTE else Action.DOWNLOAD
+            remote == null -> if (!local) Action.DELETE_LOCAL else Action.UPLOAD
+            local && remote -> when (mode) {
+                Mode.BOTH -> Action.COMPARE
+                Mode.UPLOAD -> Action.UPLOAD
+                Mode.DOWNLOAD -> Action.DOWNLOAD
+            }
+            local -> Action.UPLOAD
+            remote -> Action.DOWNLOAD
+            else -> Action.KEEP
+        }
+        return when (direction) {
+            Action.UPLOAD, Action.DELETE_REMOTE -> if (mode == Mode.DOWNLOAD) Action.SKIP else direction
+            Action.DOWNLOAD, Action.DELETE_LOCAL -> if (mode == Mode.UPLOAD) Action.SKIP else direction
+            else -> direction
+        }
+    }
+
+    internal fun indexKey(base: String, user: String, directory: File): String =
+        listOf(base, user, directory.canonicalPath).joinToString("\u0000")
 
     var running by mutableStateOf(false)
         private set
@@ -103,9 +129,11 @@ object Dav {
         val base = base()
         val local = Storage.root(context)
         val tally = Tally()
-        loadMarks(context, base)
+        val key = indexKey(base, SettingsStore.davUser, local)
+        loadMarks(context, key)
+        val skipped = mutableSetOf<String>()
 
-        mkcol(base)
+        if (mode != Mode.DOWNLOAD) mkcol(base)
         val remote = list(base, 0)
         check(local.isDirectory && local.canRead()) { "本地笔记目录不可用" }
         val files = local.walkTopDown().onFail { _, error -> throw error }
@@ -113,7 +141,7 @@ object Dav {
             .associateBy { it.relativeTo(local).invariantSeparatorsPath }
 
         // 远端缺的目录先建出来，不然 PUT 到不存在的目录会 409
-        files.keys.mapNotNull { it.substringBeforeLast('/', "").ifEmpty { null } }
+        if (mode != Mode.DOWNLOAD) files.keys.mapNotNull { it.substringBeforeLast('/', "").ifEmpty { null } }
             .flatMap { path ->
                 val parts = path.split('/')
                 parts.indices.map { i -> parts.take(i + 1).joinToString("/") }
@@ -121,76 +149,51 @@ object Dav {
             .distinct()
             .forEach { mkcol(base + encodePath(it) + "/") }
 
-        // 单向模式只负责推/拉，不对冲突留副本；删除两边都传播（索引能证明是删不是改）
         for (rel in files.keys + remote.keys + marks.keys) {
             val file = files[rel]
             val item = remote[rel]
             val mark = marks[rel]
-            when {
-                file != null && item != null -> {
-                    val localMoved = mark == null || mark.localChanged(file)
-                    val remoteMoved = mark == null || mark.remoteChanged(item)
-                    when {
-                        !localMoved && !remoteMoved -> {}
-                        localMoved && !remoteMoved -> if (mode != Mode.DOWNLOAD) {
+            val localChanged = file?.let { mark == null || mark.localChanged(it) }
+            val remoteChanged = item?.let { mark == null || mark.remoteChanged(it) }
+            when (action(mode, localChanged, remoteChanged)) {
+                Action.KEEP -> Unit
+                Action.SKIP -> skipped.add(rel)
+                Action.UPLOAD -> {
+                    put(base + encodePath(rel), checkNotNull(file))
+                    tally.up(rel)
+                }
+                Action.DOWNLOAD -> {
+                    checkNotNull(item)
+                    get(item.url, file ?: File(local, rel), item.time)
+                    tally.down(rel)
+                }
+                Action.DELETE_LOCAL -> {
+                    check(checkNotNull(file).delete()) { "本地文件删除失败" }
+                    tally.gone(rel)
+                }
+                Action.DELETE_REMOTE -> {
+                    remove(checkNotNull(item).url)
+                    tally.gone(rel)
+                }
+                Action.COMPARE -> {
+                    checkNotNull(file)
+                    checkNotNull(item)
+                    val localNewer = file.lastModified() > item.time
+                    val changed = resolveConflict(file, localNewer) { remoteCopy ->
+                        get(item.url, remoteCopy, item.time)
+                    }
+                    if (changed) {
+                        tally.down(rel)
+                        if (localNewer) {
                             put(base + encodePath(rel), file)
                             tally.up(rel)
                         }
-                        !localMoved && remoteMoved -> if (mode != Mode.UPLOAD) {
-                            get(item.url, file, item.time)
-                            tally.down(rel)
-                        }
-                        mode != Mode.BOTH -> {
-                            // 单向模式不做冲突副本：本地的改动往上传，或者按远端覆盖下来
-                            if (mode == Mode.UPLOAD) {
-                                put(base + encodePath(rel), file)
-                                tally.up(rel)
-                            } else {
-                                get(item.url, file, item.time)
-                                tally.down(rel)
-                            }
-                        }
-                        else -> {
-                            // 同样的字节数不代表同一篇笔记。只下载一次，确认存在冲突再保存副本。
-                            val localNewer = file.lastModified() > item.time
-                            val changed = resolveConflict(file, localNewer) { remoteCopy ->
-                                get(item.url, remoteCopy, item.time)
-                            }
-                            if (changed) {
-                                tally.down(rel)
-                                if (localNewer) {
-                                    put(base + encodePath(rel), file)
-                                    tally.up(rel)
-                                }
-                            }
-                        }
-                    }
-                }
-                // 只在本地：上次两边都有、本地没动过 → 远端那份被删了，跟着删；否则就是新笔记，传上去
-                file != null -> {
-                    if (mark != null && !mark.localChanged(file)) {
-                        if (file.delete()) tally.gone(rel)
-                    } else if (mode != Mode.DOWNLOAD) {
-                        put(base + encodePath(rel), file)
-                        tally.up(rel)
-                    }
-                }
-                // 只在远端：上次两边都有、远端没动过 → 本地删的，远端也删；否则是别处新加的，拉下来
-                item != null -> {
-                    if (mark != null && !mark.remoteChanged(item)) {
-                        remove(item.url)
-                        tally.gone(rel)
-                    } else if (mode != Mode.UPLOAD) {
-                        val target = File(local, rel)
-                        target.parentFile?.mkdirs()
-                        get(item.url, target, item.time)
-                        tally.down(rel)
                     }
                 }
             }
         }
 
-        rebuildMarks(context, base, local)
+        rebuildMarks(context, base, key, local, skipped)
         return tally.summary()
     }
 
@@ -210,24 +213,26 @@ object Dav {
         }
     }
 
-    private fun rebuildMarks(context: Context, base: String, local: File) {
-        val remote = runCatching { list(base, 0) }.getOrElse { return }
+    private fun rebuildMarks(context: Context, base: String, key: String, local: File, skipped: Set<String>) {
+        val remote = list(base, 0)
         val fresh = HashMap<String, Mark>()
-        local.walkTopDown().filter { it.isFile && it.extension != "tmp" }.forEach { file ->
-            val rel = file.relativeTo(local).invariantSeparatorsPath
-            val item = remote[rel] ?: return@forEach
-            fresh[rel] = Mark(file.lastModified(), file.length(), item.time, item.size)
+        local.walkTopDown().onFail { _, error -> throw error }
+            .filter { it.isFile && it.extension != "tmp" }.forEach { file ->
+                val rel = file.relativeTo(local).invariantSeparatorsPath
+                val item = remote[rel] ?: return@forEach
+                fresh[rel] = Mark(file.lastModified(), file.length(), item.time, item.size)
+            }
+        for (rel in skipped) {
+            fresh.remove(rel)
+            marks[rel]?.let { fresh[rel] = it }
         }
+        val file = indexFile(context)
+        val root = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+        val one = JSONObject()
+        fresh.forEach { (rel, m) -> one.put(rel, JSONArray().put(m.lm).put(m.ls).put(m.rm).put(m.rs)) }
+        root.put(key, one)
+        file.writeSafely { it.writeText(root.toString()) }
         marks = fresh
-        runCatching {
-            val file = indexFile(context)
-            // 换过服务器也要留着别的账号的索引，不然切回来一次全当新文件
-            val root = JSONObject(runCatching { file.readText() }.getOrDefault("{}"))
-            val one = JSONObject()
-            marks.forEach { (rel, m) -> one.put(rel, JSONArray().put(m.lm).put(m.ls).put(m.rm).put(m.rs)) }
-            root.put(base, one)
-            file.writeText(root.toString())
-        }
     }
 
     // 冲突不覆盖：另存一份「名字 (冲突 时间)」放同一个目录，下一轮它会自己传上去

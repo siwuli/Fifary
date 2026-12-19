@@ -54,4 +54,21 @@ class DavTest {
         }
         assertTrue(parseDavListing(root, root, listing(entry(root, true))).isEmpty())
     }
+
+    @Test fun oneWaySyncNeverDeletesFromItsSource() {
+        assertEquals(Dav.Action.SKIP, Dav.action(Dav.Mode.UPLOAD, false, null))
+        assertEquals(Dav.Action.SKIP, Dav.action(Dav.Mode.DOWNLOAD, null, false))
+        assertEquals(Dav.Action.SKIP, Dav.action(Dav.Mode.UPLOAD, false, true))
+        assertEquals(Dav.Action.SKIP, Dav.action(Dav.Mode.DOWNLOAD, true, false))
+        assertEquals(Dav.Action.DELETE_LOCAL, Dav.action(Dav.Mode.BOTH, false, null))
+        assertEquals(Dav.Action.DELETE_REMOTE, Dav.action(Dav.Mode.BOTH, null, false))
+        assertEquals(Dav.Action.COMPARE, Dav.action(Dav.Mode.BOTH, true, true))
+        assertEquals(Dav.Action.DOWNLOAD, Dav.action(Dav.Mode.BOTH, null, true))
+    }
+
+    @Test fun isolateMarksByAccountAndVault() {
+        val key = Dav.indexKey(root, "tester", tmp.root)
+        assertNotEquals(key, Dav.indexKey(root, "other", tmp.root))
+        assertNotEquals(key, Dav.indexKey(root, "tester", tmp.newFolder()))
+    }
 }
