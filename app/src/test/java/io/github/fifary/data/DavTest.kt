@@ -29,6 +29,34 @@ class DavTest {
         assertEquals(body, file.readText())
     }
 
+    @Test fun interruptedSyncNeverOverwritesConcurrentEdits() {
+        val file = tmp.newFile("local.md").apply { writeText("old") }
+        val before = Dav.localVersion(file)
+        assertThrows(IllegalStateException::class.java) {
+            Dav.installDownload(file, before) { incoming ->
+                incoming.writeText("from server")
+                file.writeSafely { it.writeText("saved during download") }
+            }
+        }
+        assertEquals("saved during download", file.readText())
+        assertEquals(listOf(file), tmp.root.listFiles()!!.toList())
+    }
+
+    @Test fun newLocalFileDuringDownloadIsPreserved() {
+        val file = File(tmp.root, "new.md")
+        assertThrows(IllegalStateException::class.java) {
+            Dav.installDownload(file, null) { incoming ->
+                incoming.writeText("remote")
+                file.writeText("new")
+            }
+        }
+        assertEquals("new", file.readText())
+        val version = Dav.installDownload(file, Dav.localVersion(file)) { it.writeText("accepted") }
+        assertEquals(Dav.localVersion(file), version)
+        file.writeText("edited after download")
+        assertNotEquals(Dav.localVersion(file), version)
+    }
+
     private val root = "https://example.org/files/Fifary/"
     private fun entry(name: String, folder: Boolean = false) = """
         <d:response><d:href>$name</d:href><d:propstat><d:prop>

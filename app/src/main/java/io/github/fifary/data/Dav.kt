@@ -105,10 +105,35 @@ object Dav {
 
     // 上次同步完某一刻两边各是什么样。有它才能分辨「这边刚改了」和「那边删了」
     private data class Mark(val lm: Long, val ls: Long, val rm: Long, val rs: Long) {
-        fun localChanged(file: File): Boolean = lm != file.lastModified() || ls != file.length()
+        fun localChanged(file: LocalVersion): Boolean = lm != file.modified || ls != file.size
         // 服务器不报 content-length 时 size 是 0，只比时间，不然每轮都被当成远端改过
         fun remoteChanged(item: Item): Boolean =
             rm != item.time || (rs > 0 && item.size > 0 && rs != item.size)
+    }
+
+    internal data class LocalVersion(val modified: Long, val size: Long, val fileKey: Any?)
+
+    internal fun localVersion(file: File): LocalVersion? {
+        val path = file.toPath()
+        if (java.nio.file.Files.notExists(path)) return null
+        val attributes = java.nio.file.Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes::class.java)
+        check(attributes.isRegularFile) { "同步目标不是文件" }
+        return LocalVersion(attributes.lastModifiedTime().toMillis(), attributes.size(), attributes.fileKey())
+    }
+
+    private fun requireVersion(file: File, expected: LocalVersion?) {
+        check(localVersion(file) == expected) { "同步期间笔记有改动，请重试" }
+    }
+
+    // 网络请求期间，编辑器或外部应用可能已经保存了同名文件。
+    internal fun installDownload(file: File, expected: LocalVersion?, write: (File) -> Unit): LocalVersion {
+        lateinit var downloaded: LocalVersion
+        file.writeSafely(replace = expected != null) { tmp ->
+            write(tmp)
+            downloaded = checkNotNull(localVersion(tmp))
+            requireVersion(file, expected)
+        }
+        return downloaded
     }
 
     private var marks: MutableMap<String, Mark> = HashMap()
@@ -153,6 +178,9 @@ object Dav {
             .filter { it.isFile && it.extension != "tmp" }
             .associateBy { it.relativeTo(local).invariantSeparatorsPath }
 
+        val versions = files.mapValuesTo(HashMap()) { checkNotNull(localVersion(it.value)) }
+        val uploaded = mutableSetOf<String>()
+
         // 远端缺的目录先建出来，不然 PUT 到不存在的目录会 409
         if (mode != Mode.DOWNLOAD) files.keys.mapNotNull { it.substringBeforeLast('/', "").ifEmpty { null } }
             .flatMap { path ->
@@ -166,47 +194,69 @@ object Dav {
             val file = files[rel]
             val item = remote[rel]
             val mark = marks[rel]
-            val localChanged = file?.let { mark == null || mark.localChanged(it) }
+            val before = versions[rel]
+            val localChanged = before?.let { mark == null || mark.localChanged(it) }
             val remoteChanged = item?.let { mark == null || mark.remoteChanged(it) }
             when (action(mode, localChanged, remoteChanged)) {
                 Action.KEEP -> Unit
                 Action.SKIP -> skipped.add(rel)
                 Action.UPLOAD -> {
-                    put(base + encodePath(rel), checkNotNull(file))
+                    requireVersion(checkNotNull(file), before)
+                    put(base + encodePath(rel), file)
+                    requireVersion(file, before)
+                    uploaded.add(rel)
                     tally.up(rel)
                 }
                 Action.DOWNLOAD -> {
                     checkNotNull(item)
-                    get(item.url, file ?: File(local, rel), item.time)
+                    versions[rel] = get(item.url, file ?: File(local, rel), item.time, before)
                     tally.down(rel)
                 }
                 Action.DELETE_LOCAL -> {
-                    check(checkNotNull(file).delete()) { "本地文件删除失败" }
+                    requireVersion(checkNotNull(file), before)
+                    check(file.delete()) { "本地文件删除失败" }
+                    versions.remove(rel)
                     tally.gone(rel)
                 }
                 Action.DELETE_REMOTE -> {
+                    requireVersion(File(local, rel), null)
                     remove(checkNotNull(item).url)
                     tally.gone(rel)
                 }
                 Action.COMPARE -> {
                     checkNotNull(file)
                     checkNotNull(item)
-                    val localNewer = file.lastModified() > item.time
+                    requireVersion(file, before)
+                    val localNewer = checkNotNull(before).modified > item.time
                     val changed = resolveConflict(file, localNewer) { remoteCopy ->
-                        get(item.url, remoteCopy, item.time)
+                        get(item.url, remoteCopy, item.time, localVersion(remoteCopy))
                     }
                     if (changed) {
                         tally.down(rel)
                         if (localNewer) {
+                            requireVersion(file, before)
                             put(base + encodePath(rel), file)
+                            requireVersion(file, before)
+                            uploaded.add(rel)
                             tally.up(rel)
+                        } else {
+                            versions[rel] = checkNotNull(localVersion(file))
                         }
                     }
                 }
             }
         }
 
-        rebuildMarks(context, key, skipped)
+        // 只登记本轮实际传输或比对过的版本。之后的本地改动留给下次同步。
+        val completed = HashMap<String, Mark>()
+        val after = if (uploaded.isEmpty()) emptyMap() else list(base, 0)
+        for ((rel, version) in versions) {
+            if (rel in skipped) continue
+            val item = (if (rel in uploaded) after[rel] else remote[rel]) ?: continue
+            completed[rel] = Mark(version.modified, version.size, item.time, item.size)
+        }
+        for (rel in skipped) marks[rel]?.let { completed[rel] = it }
+        saveMarks(context, key, completed)
         return tally.summary()
     }
 
@@ -226,19 +276,7 @@ object Dav {
         }
     }
 
-    private fun Endpoint.rebuildMarks(context: Context, key: String, skipped: Set<String>) {
-        val remote = list(base, 0)
-        val fresh = HashMap<String, Mark>()
-        local.walkTopDown().onFail { _, error -> throw error }
-            .filter { it.isFile && it.extension != "tmp" }.forEach { file ->
-                val rel = file.relativeTo(local).invariantSeparatorsPath
-                val item = remote[rel] ?: return@forEach
-                fresh[rel] = Mark(file.lastModified(), file.length(), item.time, item.size)
-            }
-        for (rel in skipped) {
-            fresh.remove(rel)
-            marks[rel]?.let { fresh[rel] = it }
-        }
+    private fun saveMarks(context: Context, key: String, fresh: MutableMap<String, Mark>) {
         val file = indexFile(context)
         val root = if (file.exists()) JSONObject(file.readText()) else JSONObject()
         val one = JSONObject()
@@ -250,11 +288,11 @@ object Dav {
 
     // 冲突不覆盖：另存一份「名字 (冲突 时间)」放同一个目录，下一轮它会自己传上去
     internal fun resolveConflict(file: File, localNewer: Boolean, fetch: (File) -> Unit): Boolean {
-        val before = file.lastModified() to file.length()
+        val before = checkNotNull(localVersion(file))
         val incoming = File.createTempFile(".fifary-remote-", ".tmp", file.parentFile)
         try {
             fetch(incoming)
-            check(before == (file.lastModified() to file.length())) { "同步期间笔记有改动，请重试" }
+            requireVersion(file, before)
             if (file.sameContents(incoming)) return false
             val stamp = SimpleDateFormat("yyyy-MM-dd HHmmss", Locale.US).format(Date())
             val ext = if (file.extension.isEmpty()) "" else ".${file.extension}"
@@ -332,21 +370,18 @@ object Dav {
         call(url, "PUT", file.asRequestBody(Octet)).use { response ->
             if (!response.isSuccessful) error("上传失败 HTTP ${response.code}")
         }
-        // 传完把本地时间对齐到"刚刚"：远端此刻也是这个时间，下一次就不会又判成一边更新
-        file.setLastModified(System.currentTimeMillis())
     }
 
-    // 下完把 mtime 对齐成远端那份的修改时间：给成「现在」的话，所有笔记一同步就全变成刚刚
-    private fun Endpoint.get(url: String, file: File, stamp: Long) {
+    // 下完把 mtime 对齐成远端那份的修改时间。
+    private fun Endpoint.get(url: String, file: File, stamp: Long, expected: LocalVersion?): LocalVersion =
         call(url, "GET", null).use { response ->
-            if (!response.isSuccessful) error("下载失败 HTTP ${response.code}")
+            if (response.code != 200) error("下载失败 HTTP ${response.code}")
             val body = response.body ?: error("下载失败：没有内容")
-            file.writeSafely { tmp ->
+            installDownload(file, expected) { tmp ->
                 body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
                 if (stamp > 0L) tmp.setLastModified(stamp)
             }
         }
-    }
 
     private fun Endpoint.remove(url: String) {
         call(url, "DELETE", null).use { response ->
