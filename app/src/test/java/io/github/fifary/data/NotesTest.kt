@@ -1,6 +1,7 @@
 package io.github.fifary.data
 
 import org.junit.Assert.*
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +48,13 @@ class NotesTest {
         val other = File(tmp.root, "外部.md").apply { writeText("来自电脑") }
         assertEquals("外部 2.md", NotesStore.save("", "", "外部", "手机"))
         assertEquals("来自电脑", other.readText())
+    }
+
+    @Test fun backgroundSelfCheckCompletesBeforeEnablingPrivateNotes() = runBlocking {
+        PrivateVault.prepare()
+        assertEquals(true, PrivateVault.verified)
+        PrivateVault.prepare()
+        assertFalse(PrivateVault.unlocked)
     }
 
     @Test fun neverWritePrivateDraftAsPlainTextWhenLocked() {
@@ -150,6 +158,7 @@ class NotesTest {
 
     @Test fun privatePreviewInvalidatedWhenContentsChangeEvenWithSameTimestamp() {
         val key = Secret.newDataKey()
+        runBlocking { PrivateVault.prepare() }
         PrivateVault.adopt(key)
         val first = Note("note.md", Secret.encrypt(key, "before"), 1, 2, secret = true)
         assertEquals("before", PrivateVault.plain(first))

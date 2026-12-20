@@ -49,6 +49,7 @@ import io.github.fifary.ui.theme.FifaryTheme
 @Composable
 fun FifaryApp() {
     FifaryTheme {
+        LaunchedEffect(Unit) { PrivateVault.prepare() }
         val navigator = rememberNavigator()
         val gate = rememberSecretGate()
         val lifecycle = LocalLifecycleOwner.current
@@ -80,8 +81,8 @@ fun FifaryApp() {
 
         // 一进私密区就自己弹验证，不用再点一下；取消之后那一下留给页面上的按钮。
         // 放在这里而不是列表页：列表页在后台栈里还挂着，别的地方不该突然冒出一张验证薄片
-        LaunchedEffect(inPrivate, PrivateVault.unlocked) {
-            if (inPrivate && !PrivateVault.unlocked && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        LaunchedEffect(inPrivate, PrivateVault.unlocked, PrivateVault.verified) {
+            if (inPrivate && PrivateVault.verified == true && !PrivateVault.unlocked && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 gate.run { }
             }
         }
@@ -95,7 +96,7 @@ fun FifaryApp() {
                     Lifecycle.Event.ON_START -> {
                         // 回到前台先对一遍远端，再去开门（要密码的页面这时候可能已经锁了）
                         if (navigator.stack.last() !is Screen.Editor) Dav.auto(context)
-                        if (!PrivateVault.unlocked && privateArea(navigator.stack.last())) gate.run { }
+                        if (PrivateVault.verified == true && !PrivateVault.unlocked && privateArea(navigator.stack.last())) gate.run { }
                     }
                     else -> Unit
                 }

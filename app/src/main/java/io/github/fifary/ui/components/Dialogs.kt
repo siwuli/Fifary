@@ -1,6 +1,7 @@
 package io.github.fifary.ui.components
 
 import io.github.fifary.ui.S
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -150,7 +151,7 @@ data class BarAction(
 internal enum class PasswordAsk { SET, VERIFY }
 
 // 需要密码的动作统一走这里：没设过先设，设了没解锁先解，解锁了直接执行
-class SecretGate internal constructor() {
+class SecretGate internal constructor(private val unavailable: () -> Unit) {
     internal var ask by mutableStateOf<PasswordAsk?>(null)
     internal var error by mutableStateOf<String?>(null)
     // 由 rememberSecretGate 装上的系统指纹：有它就先验指纹，薄片等失败了再出来
@@ -158,6 +159,7 @@ class SecretGate internal constructor() {
     private var pending by mutableStateOf<((ByteArray) -> Unit)?>(null)
 
     fun run(action: (ByteArray) -> Unit) {
+        if (PrivateVault.verified != true) return unavailable()
         when {
             !PrivateVault.enabled -> {
                 pending = action
@@ -215,8 +217,13 @@ class SecretGate internal constructor() {
 
 @Composable
 fun rememberSecretGate(): SecretGate {
-    val gate = remember { SecretGate() }
     val context = LocalContext.current
+    val gate = remember(context) {
+        SecretGate {
+            val message = if (PrivateVault.verified == null) "私密自检中，请稍后重试" else "自检失败"
+            Toast.makeText(context, S(message), Toast.LENGTH_SHORT).show()
+        }
+    }
     val fingerprint = PrivateVault.bioEnabled
     SideEffect {
         gate.biometric = if (fingerprint) {

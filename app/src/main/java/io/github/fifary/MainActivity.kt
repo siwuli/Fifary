@@ -7,7 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.enableEdgeToEdge
 import io.github.fifary.data.NotesStore
-import io.github.fifary.data.Secret
 import io.github.fifary.data.SettingsStore
 import io.github.fifary.data.Vault
 
@@ -17,8 +16,6 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SettingsStore.load(this)
-        // 加密自检：换密钥必须解不开，跑不通就直接崩，别让坏密钥悄悄上线
-        check(Secret.selfCheck()) { "AES-GCM 自检失败" }
         check(Vault.selfCheck()) { "vault 读写自检失败" }
         setContent { FifaryApp() }
     }

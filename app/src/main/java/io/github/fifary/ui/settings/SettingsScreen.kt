@@ -184,7 +184,12 @@ fun SettingsScreen(
         }
 
         SectionLabel(S("私密"))
-        Group {
+        if (PrivateVault.verified != true) {
+            Group {
+                val status = if (PrivateVault.verified == null) "私密自检中，请稍后重试" else "自检失败"
+                RowItem(S("私密锁"), S(status), arrow = false)
+            }
+        } else Group {
             RowItem(S("私密锁"), S(if (PrivateVault.enabled) modeLabel(PrivateVault.mode) else "未设置")) {
                 if (PrivateVault.enabled) {
                     oldError = null
