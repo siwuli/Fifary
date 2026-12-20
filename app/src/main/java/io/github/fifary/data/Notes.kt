@@ -63,18 +63,22 @@ object NotesStore {
 
     val all: SnapshotStateList<Note> = mutableStateListOf()
 
-    private var loaded = false
+    var loaded = false
+        private set
 
-    fun load(context: Context) {
-        if (loaded) return
-        reload(context)
-    }
+    fun load(context: Context): Boolean = loaded || reload(context)
 
-    // 完整读入后再替换当前列表，避免读盘失败导致整个列表变空。
-    fun reload(context: Context) {
-        val disk = Vault.open(context)
-        if (disk == null) seed.forEach(Vault::save)
-        replaceFromDisk(disk ?: seed, Vault.emptyFolderNames())
+    // 读盘失败时保留内存中的列表，不将空目录发布到同步端。返回前台后再试。
+    fun reload(context: Context): Boolean {
+        loaded = false
+        return try {
+            val disk = Vault.open(context)
+            if (disk == null) seed.forEach { Vault.saveAs(it, "") }
+            replaceFromDisk(disk ?: seed, Vault.emptyFolderNames())
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     internal fun replaceFromDisk(notes: List<Note>, folders: List<String>) {

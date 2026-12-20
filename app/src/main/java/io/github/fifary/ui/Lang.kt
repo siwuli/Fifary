@@ -11,6 +11,7 @@ object Lang {
 
     val dict = mapOf(
         // 通用
+        "笔记目录不可用，请检查存储权限后重试" to "Notes folder unavailable. Check storage permissions and try again.",
         "未切换，请检查目录权限、重名文件和目录嵌套" to "Storage unchanged. Check permissions, filename conflicts and nested folders.",
         "无法打开相机" to "Cannot open camera",
         "无法保存照片，请检查存储空间" to "Could not save photo. Check available storage.",

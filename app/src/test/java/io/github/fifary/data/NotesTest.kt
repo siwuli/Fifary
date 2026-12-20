@@ -25,6 +25,24 @@ class NotesTest {
         assertEquals(2, Vault.open(tmp.root)!!.size)
     }
 
+    @Test fun missingExternalStorageIsNotAnEmptyVault() {
+        val path = NotesStore.save("", "", "保留", "还在")
+        val external = File(tmp.root, "未挂载")
+        assertThrows(IllegalStateException::class.java) { Vault.open(external) }
+        assertFalse(external.exists())
+        assertEquals("还在", NotesStore.byPath(path)?.body)
+        assertThrows(IllegalStateException::class.java) { NotesStore.save("", "", "误写", "正文") }
+        assertFalse(File(tmp.root, "误写.md").exists())
+        assertNull(Vault.open(external, create = true))
+        assertTrue(Vault.open(external, create = true)!!.isEmpty())
+    }
+
+    @Test fun fileAtVaultPathCannotBeTreatedAsAnEmptyDirectory() {
+        val file = tmp.newFile("占用")
+        assertThrows(IllegalStateException::class.java) { Vault.open(file, create = true) }
+        assertTrue(file.isFile)
+    }
+
     @Test fun protectFilesCreatedAfterOpeningVault() {
         val other = File(tmp.root, "外部.md").apply { writeText("来自电脑") }
         assertEquals("外部 2.md", NotesStore.save("", "", "外部", "手机"))

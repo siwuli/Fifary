@@ -96,7 +96,10 @@ fun SettingsScreen(
     fun relocate(target: File) {
         pickStorage = false
         val ok = Storage.relocate(context, target)
-        if (ok) NotesStore.reload(context)
+        if (ok && !NotesStore.reload(context)) {
+            toast(S("笔记目录不可用，请检查存储权限后重试"))
+            return
+        }
         toast(S(if (ok) "已切换存储位置" else "未切换，请检查目录权限、重名文件和目录嵌套"))
     }
 
@@ -122,8 +125,8 @@ fun SettingsScreen(
         val count = runCatching {
             context.contentResolver.openInputStream(uri)?.use { Storage.import(context, it) }
         }.getOrNull()
-        NotesStore.reload(context)
-        toast(S(if (count == null) "导入失败" else "导入完成"))
+        val loaded = NotesStore.reload(context)
+        toast(S(if (count == null || !loaded) "导入失败" else "导入完成"))
     }
 
     SettingsPage(title = S("设置"), onBack = onBack) {

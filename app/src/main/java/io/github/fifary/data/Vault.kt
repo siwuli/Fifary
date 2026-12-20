@@ -17,21 +17,20 @@ object Vault {
 
     private var root: File? = null
 
-    // null = vault 目录本来不存在，也就是第一次装
-    fun open(context: Context): List<Note>? = open(Storage.root(context))
+    // 只有首次初始化内部目录时才创建示例。外部目录消失可能只是存储未挂载。
+    fun open(context: Context): List<Note>? =
+        open(Storage.root(context), create = SettingsStore.vaultPath.isEmpty())
 
-    internal fun open(dir: File): List<Note>? {
-        val notes = readNotes(dir)
+    internal fun open(dir: File, create: Boolean = false): List<Note>? {
+        root = null
+        val notes = if (create && !dir.exists() && dir.mkdirs()) null else readNotes(dir)
         root = dir
         return notes
     }
 
-    internal fun readNotes(dir: File): List<Note>? {
-        if (!dir.exists()) {
-            dir.mkdirs()
-            return null
-        }
-        return dir.walkTopDown()
+    internal fun readNotes(dir: File): List<Note> {
+        check(dir.isDirectory && dir.canRead()) { "笔记目录不可用" }
+        return dir.walkTopDown().onFail { _, error -> throw error }
             .filter { it.isFile && it.extension == "md" }
             .map { parse(it.relativeTo(dir).invariantSeparatorsPath, it.readText(), it.lastModified()) }
             .toList()

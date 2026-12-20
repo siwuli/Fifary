@@ -59,8 +59,7 @@ fun DebugScreen(onBack: () -> Unit) {
         SectionLabel(S("操作"))
         Group {
             RowItem(S("重新加载笔记")) {
-                NotesStore.reload(context)
-                toast(S("已重新加载"))
+                toast(S(if (NotesStore.reload(context)) "已重新加载" else "笔记目录不可用，请检查存储权限后重试"))
             }
             Rule()
             RowItem(S("存储自检")) {

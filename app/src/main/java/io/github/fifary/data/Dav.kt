@@ -73,6 +73,10 @@ object Dav {
 
     fun start(context: Context, mode: Mode) {
         if (running || !configured) return
+        if (!NotesStore.loaded) {
+            message = "笔记目录不可用，请检查存储权限后重试"
+            return
+        }
         running = true
         message = null
         val app = context.applicationContext
@@ -82,10 +86,10 @@ object Dav {
             try {
                 val outcome = runCatching {
                     val summary = endpoint.sync(app, mode)
-                    val notes = checkNotNull(Vault.readNotes(endpoint.local)) { "本地笔记目录不可用" }
+                    val notes = Vault.readNotes(endpoint.local)
                     val folders = Vault.emptyFolderNames(endpoint.local)
                     withContext(Dispatchers.Main) {
-                        if (Storage.root(app) == endpoint.local) NotesStore.replaceFromDisk(notes, folders)
+                        if (NotesStore.loaded && Storage.root(app) == endpoint.local) NotesStore.replaceFromDisk(notes, folders)
                     }
                     summary
                 }
