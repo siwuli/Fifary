@@ -108,6 +108,27 @@ class DavTest {
         assertFalse(mark.copy(rm = 0).confirmedPair(local, remote.copy(time = 0)))
     }
 
+    @Test fun interruptedRunRetainsConfirmedPairsAndUnprocessedMarks() {
+        val old = Dav.Mark(77, 4, 99, 4)
+        val saves = mutableListOf<Map<String, Dav.Mark>>()
+        val progress = Dav.Checkpoint(mapOf("waiting" to old, "deleted" to old)) { saves.add(it) }
+        val version = Dav.LocalVersion(101, 42, null)
+        val item = Dav.Item("url", 202, 42)
+        repeat(19) { progress.confirm("note$it", version, item) }
+        assertEquals(1, saves.size)
+        assertTrue("note15" in saves.first())
+        assertFalse("note16" in saves.first())
+        progress.confirm("deleted", null, item)
+        progress.flush()
+        assertEquals(2, saves.size)
+        assertEquals(20, saves.last().size)
+        assertEquals(old, saves.last()["waiting"])
+        assertFalse("deleted" in saves.last())
+        val resumed = Dav.Checkpoint(saves.last()) { fail("unchanged pairs must not be rewritten") }
+        repeat(19) { resumed.confirm("note$it", version, item) }
+        resumed.flush()
+    }
+
     @Test fun isolateMarksByAccountAndVault() {
         val key = Dav.indexKey(root, "tester", tmp.root)
         assertNotEquals(key, Dav.indexKey(root, "other", tmp.root))
