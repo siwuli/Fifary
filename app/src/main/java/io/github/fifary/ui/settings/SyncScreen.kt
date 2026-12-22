@@ -45,6 +45,10 @@ fun SyncScreen(onBack: () -> Unit) {
             if (Dav.running) {
                 RowItem(S("取消同步")) { Dav.cancel() }
             } else {
+                RowItem(S("立即同步")) {
+                    if (Dav.configured) Dav.start(context, Dav.Mode.BOTH) else warn(context)
+                }
+                Rule()
                 RowItem(S("立即上传")) {
                     if (Dav.configured) Dav.start(context, Dav.Mode.UPLOAD) else warn(context)
                 }

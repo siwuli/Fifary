@@ -123,6 +123,7 @@ object Lang {
         "账号" to "Account",
         "密码" to "Password",
         "自动同步" to "Auto sync",
+        "立即同步" to "Sync now",
         "立即上传" to "Upload now",
         "立即下载" to "Download now",
         "正在读取目录" to "Reading folders",
