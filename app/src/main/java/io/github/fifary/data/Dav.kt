@@ -105,10 +105,16 @@ object Dav {
         if (SettingsStore.davAuto && configured) start(context, Mode.BOTH)
     }
 
-    private data class Item(val url: String, val time: Long, val size: Long)
+    internal data class Item(val url: String, val time: Long, val size: Long)
 
     // 上次同步完某一刻两边各是什么样。有它才能分辨「这边刚改了」和「那边删了」
-    private data class Mark(val lm: Long, val ls: Long, val rm: Long, val rs: Long) {
+    internal data class Mark(val lm: Long, val ls: Long, val rm: Long, val rs: Long) {
+        // 1.2.8 的记录只有服务器地址。仅当两端都还在、时间和长度都与原记录
+        // 一致时跳过重复传输。决不能用旧索引推断删除或哪一端需要被覆盖。
+        fun confirmedPair(file: LocalVersion?, item: Item?): Boolean =
+            file != null && item != null && lm > 0 && rm > 0 && ls > 0 && ls == rs &&
+                file.modified == lm && file.size == ls && item.time == rm && item.size == rs
+
         fun localChanged(file: LocalVersion): Boolean = lm != file.modified || ls != file.size
         // 服务器不报 content-length 时 size 是 0，只比时间，不然每轮都被当成远端改过
         fun remoteChanged(item: Item): Boolean =
@@ -140,8 +146,6 @@ object Dav {
         return downloaded
     }
 
-    private var marks: MutableMap<String, Mark> = HashMap()
-
     // 笔记和附件分开数：一个库里的图片往往比笔记多，混在一起报「上传 200 多个」会让人以为同步算错了
     private class Tally {
         private var upNotes = 0
@@ -172,7 +176,6 @@ object Dav {
     private fun Endpoint.sync(context: Context, mode: Mode): String {
         val tally = Tally()
         val key = indexKey(base, user, local)
-        loadMarks(context, key)
         val skipped = mutableSetOf<String>()
 
         if (mode != Mode.DOWNLOAD) mkcol(base)
@@ -183,6 +186,7 @@ object Dav {
             .associateBy { it.relativeTo(local).invariantSeparatorsPath }
 
         val versions = files.mapValuesTo(HashMap()) { checkNotNull(localVersion(it.value)) }
+        val marks = loadMarks(context, key, base, versions, remote)
         val uploaded = mutableSetOf<String>()
 
         // 远端缺的目录先建出来，不然 PUT 到不存在的目录会 409
@@ -268,16 +272,25 @@ object Dav {
 
     private fun indexFile(context: Context) = File(context.filesDir, "sync-state.json")
 
-    private fun loadMarks(context: Context, base: String) {
-        marks = HashMap()
-        val text = runCatching { indexFile(context).readText() }.getOrNull() ?: return
-        runCatching {
-            val one = JSONObject(text).optJSONObject(base) ?: return
-            for (rel in one.keys()) {
-                val a = one.getJSONArray(rel)
-                marks[rel] = Mark(a.getLong(0), a.getLong(1), a.getLong(2), a.getLong(3))
+    private fun loadMarks(
+        context: Context, key: String, base: String,
+        versions: Map<String, LocalVersion>, remote: Map<String, Item>,
+    ): Map<String, Mark> {
+        val file = indexFile(context)
+        if (!file.exists()) return emptyMap()
+        val root = JSONObject(file.readText())
+        val scoped = root.optJSONObject(key)
+        val one = scoped ?: root.optJSONObject(base) ?: return emptyMap()
+        val marks = HashMap<String, Mark>()
+        for (rel in one.keys()) {
+            val a = one.optJSONArray(rel) ?: continue
+            if (a.length() != 4) continue
+            val mark = Mark(a.getLong(0), a.getLong(1), a.getLong(2), a.getLong(3))
+            if (scoped != null || mark.confirmedPair(versions[rel], remote[rel])) {
+                marks[rel] = mark
             }
         }
+        return marks
     }
 
     private fun saveMarks(context: Context, key: String, fresh: MutableMap<String, Mark>) {
@@ -287,7 +300,6 @@ object Dav {
         fresh.forEach { (rel, m) -> one.put(rel, JSONArray().put(m.lm).put(m.ls).put(m.rm).put(m.rs)) }
         root.put(key, one)
         file.writeSafely { it.writeText(root.toString()) }
-        marks = fresh
     }
 
     // 冲突不覆盖：另存一份「名字 (冲突 时间)」放同一个目录，下一轮它会自己传上去

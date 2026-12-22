@@ -94,6 +94,20 @@ class DavTest {
         assertEquals(Dav.Action.DOWNLOAD, Dav.action(Dav.Mode.BOTH, null, true))
     }
 
+    @Test fun upgradeReusesOnlyMatchingPairsFromLegacyIndex() {
+        val mark = Dav.Mark(101, 42, 202, 42)
+        val local = Dav.LocalVersion(101, 42, null)
+        val remote = Dav.Item("url", 202, 42)
+        assertTrue(mark.confirmedPair(local, remote))
+        assertFalse(mark.confirmedPair(null, remote))
+        assertFalse(mark.confirmedPair(local, null))
+        assertFalse(mark.confirmedPair(local.copy(modified = 102), remote))
+        assertFalse(mark.confirmedPair(local, remote.copy(time = 203)))
+        assertFalse(mark.confirmedPair(local, remote.copy(size = 0)))
+        assertFalse(mark.copy(rs = 41).confirmedPair(local, remote.copy(size = 41)))
+        assertFalse(mark.copy(rm = 0).confirmedPair(local, remote.copy(time = 0)))
+    }
+
     @Test fun isolateMarksByAccountAndVault() {
         val key = Dav.indexKey(root, "tester", tmp.root)
         assertNotEquals(key, Dav.indexKey(root, "other", tmp.root))
