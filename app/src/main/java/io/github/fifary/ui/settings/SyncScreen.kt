@@ -42,19 +42,22 @@ fun SyncScreen(onBack: () -> Unit) {
 
         SectionLabel(S("同步"))
         Group {
-            RowItem(S("立即上传")) {
-                if (Dav.configured) Dav.start(context, Dav.Mode.UPLOAD) else warn(context)
-            }
-            Rule()
-            RowItem(S("立即下载")) {
-                if (Dav.configured) Dav.start(context, Dav.Mode.DOWNLOAD) else warn(context)
+            if (Dav.running) {
+                RowItem(S("取消同步")) { Dav.cancel() }
+            } else {
+                RowItem(S("立即上传")) {
+                    if (Dav.configured) Dav.start(context, Dav.Mode.UPLOAD) else warn(context)
+                }
+                Rule()
+                RowItem(S("立即下载")) {
+                    if (Dav.configured) Dav.start(context, Dav.Mode.DOWNLOAD) else warn(context)
+                }
             }
         }
 
-        val status = when {
-            Dav.running -> S("正在同步…")
-            else -> Dav.message
-        }
+        val status = Dav.progress?.let {
+            if (it.total > 0) "${S(it.stage)} · ${it.number}/${it.total}" else S(it.stage)
+        } ?: Dav.message?.let { S(it) }
         if (status != null) {
             Text(
                 text = status,

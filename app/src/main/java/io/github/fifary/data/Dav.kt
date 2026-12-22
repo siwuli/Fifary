@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -64,12 +65,27 @@ object Dav {
     var message by mutableStateOf<String?>(null)
         private set
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal data class Progress(val stage: String, val number: Int = 0, val total: Int = 0)
+    internal var progress by mutableStateOf<Progress?>(null)
+        private set
+    private var active: Endpoint? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val configured: Boolean
         get() = SettingsStore.davUrl.isNotBlank() && SettingsStore.davUser.isNotBlank()
 
-    private class Endpoint(val base: String, val user: String, val authorization: String, val local: File)
+    private class Endpoint(val base: String, val user: String, val authorization: String, val local: File) {
+        @Volatile var cancelled = false
+        @Volatile var request: Call? = null
+
+        fun ensureRunning() = check(!cancelled) { "同步已取消" }
+    }
+
+    fun cancel() {
+        val endpoint = active ?: return
+        endpoint.cancelled = true
+        endpoint.request?.cancel()
+    }
 
     fun start(context: Context, mode: Mode) {
         if (running || !configured) return
@@ -77,24 +93,31 @@ object Dav {
             message = "笔记目录不可用，请检查存储权限后重试"
             return
         }
+        val app = context.applicationContext
+        val endpoint = Endpoint(base(), SettingsStore.davUser, basic(), Storage.root(app))
+        active = endpoint
         running = true
         message = null
-        val app = context.applicationContext
-        // 一次同步始终使用启动时的配置，修改设置仅影响下一次。
-        val endpoint = Endpoint(base(), SettingsStore.davUser, basic(), Storage.root(app))
+        progress = Progress("正在读取目录")
         scope.launch {
             try {
-                val outcome = runCatching {
-                    val summary = endpoint.sync(app, mode)
-                    val notes = Vault.readNotes(endpoint.local)
-                    val folders = Vault.emptyFolderNames(endpoint.local)
-                    withContext(Dispatchers.Main) {
-                        if (NotesStore.loaded && Storage.root(app) == endpoint.local) NotesStore.replaceFromDisk(notes, folders)
-                    }
-                    summary
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { endpoint.sync(app, mode) }
                 }
-                message = outcome.getOrElse { "同步失败：${it.message ?: "网络错误"}" }
+                // 中途取消也可能已有下载落盘，刷新列表后再允许下一次同步。
+                progress = Progress("正在刷新笔记")
+                val (notes, folders) = withContext(Dispatchers.IO) {
+                    Vault.readNotes(endpoint.local) to Vault.emptyFolderNames(endpoint.local)
+                }
+                if (NotesStore.loaded && Storage.root(app) == endpoint.local) {
+                    NotesStore.replaceFromDisk(notes, folders)
+                }
+                message = result.getOrThrow()
+            } catch (error: Exception) {
+                message = if (endpoint.cancelled) "同步已取消" else "同步失败：${error.message ?: "网络错误"}"
             } finally {
+                active = null
+                progress = null
                 running = false
             }
         }
@@ -178,7 +201,10 @@ object Dav {
         val key = indexKey(base, user, local)
 
         if (mode != Mode.DOWNLOAD) mkcol(base)
-        val remote = list(base, 0)
+        val directories = mutableSetOf<String>()
+        val remote = list(base, 0, directories)
+        ensureRunning()
+        progress = Progress("正在扫描本地文件")
         check(local.isDirectory && local.canRead()) { "本地笔记目录不可用" }
         val files = local.walkTopDown().onFail { _, error -> throw error }
             .filter { it.isFile && it.extension != "tmp" }
@@ -196,10 +222,13 @@ object Dav {
                 parts.indices.map { i -> parts.take(i + 1).joinToString("/") }
             }
             .distinct()
+            .filterNot { it in directories }
             .forEach { mkcol(base + encodePath(it) + "/") }
 
         try {
-            for (rel in files.keys + remote.keys + marks.keys) {
+            val paths = files.keys + remote.keys + marks.keys
+            for ((index, rel) in paths.withIndex()) {
+                ensureRunning()
                 val file = files[rel]
                 val item = remote[rel]
                 val mark = marks[rel]
@@ -207,6 +236,15 @@ object Dav {
                 val localChanged = before?.let { mark == null || mark.localChanged(it) }
                 val remoteChanged = item?.let { mark == null || mark.remoteChanged(it) }
                 val direction = action(mode, localChanged, remoteChanged)
+                if (direction != Action.KEEP && direction != Action.SKIP) {
+                    val stage = when (direction) {
+                        Action.COMPARE -> "正在比对文件"
+                        Action.DOWNLOAD -> "正在下载"
+                        Action.UPLOAD -> "正在上传"
+                        else -> "正在同步…"
+                    }
+                    progress = Progress(stage, index + 1, paths.size)
+                }
                 when (direction) {
                     Action.KEEP -> Unit
                     Action.SKIP -> continue
@@ -259,6 +297,7 @@ object Dav {
                 if (rel !in uploaded) checkpoint.confirm(rel, versions[rel], item)
             }
             if (uploaded.isNotEmpty()) {
+                progress = Progress("正在核对上传结果")
                 val after = list(base, 0)
                 for (rel in uploaded) {
                     val item = checkNotNull(after[rel]) { "上传后未找到文件，请重试" }
@@ -269,6 +308,7 @@ object Dav {
             // 网络中断或用户取消时保留已核对的进度，未处理的记录保持原状。
             checkpoint.flush()
         }
+        ensureRunning()
         return tally.summary()
     }
 
@@ -379,7 +419,10 @@ object Dav {
     }
 
     private fun Endpoint.mkcol(url: String) {
-        runCatching { call(url, "MKCOL", null).close() }
+        call(url, "MKCOL", null).use { response ->
+            // 目录已存在时 WebDAV 通常返回 405。部分服务拒绝 MKCOL 但支持已有目录。
+            if (response.code == 401) error("创建目录失败 HTTP 401")
+        }
     }
 
     private fun Endpoint.call(url: String, method: String, body: RequestBody?, depth: Int? = null): Response {
@@ -390,11 +433,16 @@ object Dav {
             .apply { if (depth != null) header("Depth", depth.toString()) }
             .method(method, body)
             .build()
-        return client.newCall(request).execute()
+        val call = client.newCall(request)
+        this.request = call
+        ensureRunning()
+        return call.execute()
     }
 
     // 列表不完整时不能把缺少的条目当作删除。先完整读取一层，再递归子目录。
-    private fun Endpoint.list(dirUrl: String, depth: Int): Map<String, Item> {
+    private fun Endpoint.list(
+        dirUrl: String, depth: Int, directories: MutableSet<String> = mutableSetOf(),
+    ): Map<String, Item> {
         check(depth <= 64) { "同步目录层级过深" }
         val entries = call(dirUrl, "PROPFIND", XmlBody.toRequestBody(Xml), 1).use { response ->
             check(response.code == 207) { "列目录失败 HTTP ${response.code}" }
@@ -403,7 +451,8 @@ object Dav {
         val result = LinkedHashMap<String, Item>()
         for (entry in entries) {
             if (entry.directory) {
-                result.putAll(list(entry.url.trimEnd('/') + "/", depth + 1))
+                check(directories.add(entry.relative)) { "WebDAV 返回重复目录" }
+                result.putAll(list(entry.url.trimEnd('/') + "/", depth + 1, directories))
             } else {
                 result[entry.relative] = Item(entry.url, time(entry.modified), entry.size)
             }
@@ -456,6 +505,8 @@ object Dav {
             .followRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.MINUTES)
             .build()
     }
 
